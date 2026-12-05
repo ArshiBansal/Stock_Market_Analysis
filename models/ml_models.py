@@ -108,7 +108,7 @@ def _make_lgbm(**kwargs):
 
 
 class _ProphetWrapper:
-    """sklearn-like wrapper around Prophet for close-price forecasting.""
+    """sklearn-like wrapper around Prophet for close-price forecasting."""
 
     def __init__(self, **kwargs):
         if not _HAS_PROPHET:
