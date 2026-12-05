@@ -76,7 +76,7 @@ The sidebar is your field notebook: choose a region, pick a ticker, set a date r
 |---|---|---|
 | **01 · Overview** | Latest available price, daily change, volume, day range, exchange, region, and data age; plus an expandable **Data & Features** section (OHLCV, quality, cleaning, CSV) | Yahoo Finance quote/history |
 | **02 · Models & Evaluation** | Candlestick, feature preview, model comparison, neural-network training curves, and walk-forward evaluation — with a segmented sub-nav: **Classical ML · Neural Networks · Evaluation** | Naive baselines, Random Forest, Extra Trees, HistGradientBoosting, XGBoost, LightGBM, Prophet; LSTM or GRU |
-| **03 · AI Forecast** | Holdout metrics, a calibrated prediction interval, an illustrative horizon return and price, and test-set comparison | Selected baseline or classical ML model; persisted via `artifacts/models/` |
+| **03 · AI Forecast** | Evaluation metrics from a later holdout split, a separately calibrated prediction interval, and an illustrative horizon return and price | Selected baseline or classical ML model; persisted via `artifacts/models/` |
 | **04 · Portfolio** | Multi-ticker correlation matrix, normalized equal-weight performance, risk summary, and fundamentals | Correlation, Sharpe ratio, max drawdown, VaR, yfinance fundamentals |
 | **05 · Research** | **Explainability** (permutation / SHAP), **Hyperparameter Tuning**, **Backtest** (signals, costs, stop-loss), and an **Experiments** registry | Model-agnostic explainability; `RandomizedSearchCV`; backtest engine; JSONL registry |
 | **06 · Scenario Lab** | **Monte Carlo** fan chart, **Target / Stop** first-passage probability, **Volatility Regime** map, and interactive **Shock What-if** | Model-free simulations from historical returns |
@@ -198,10 +198,9 @@ Open the local address printed by Streamlit, select a region and ticker in the s
 
 ### 4 · Optional: run tests
 
-The test runner is not listed in `requirements.txt`; install it into the active environment if needed:
+Run the tests from the project environment:
 
 ```powershell
-python -m pip install pytest
 python -m pytest -q
 ```
 
@@ -311,9 +310,9 @@ Every investigation has boundaries. Keep these notes nearby as you read the char
 - **Validation:** comparison screens use an ordered train/test split; optional walk-forward validation is available for selected classical ML models. Neither guarantees future performance.
 - **Model choice:** XGBoost and LightGBM are listed in the requirements, but the ML module treats them as optional imports; availability depends on successful installation. Prophet is likewise optional.
 - **Forecast horizon:** choosing 3 or 5 days does not currently roll a one-step model forward for a corresponding multi-step forecast.
-- **Prediction intervals:** AI Forecast adds split-conformal intervals calibrated on the holdout; coverage is approximate and can degrade under regime change.
+- **Prediction intervals:** AI Forecast calibrates split-conformal intervals on an earlier holdout split and reports coverage on a separate later split; coverage is approximate and can degrade under regime change.
 - **Explainability:** permutation importance is always available; SHAP is optional (`pip install shap`) and is an approximation on scaled pipelines.
-- **Backtesting:** the Research hub exposes the backtest engine with transaction costs, slippage, and an optional stop-loss; signals are produced per forecast origin and traded as a daily series (a non-overlapping stride mode reduces this approximation). It is a historical simulation, not live paper trading or a profitability guarantee.
+- **Backtesting:** the Research hub exposes the backtest engine with transaction costs, slippage, and an optional stop-loss. Non-overlapping mode holds each selected forecast signal for the full horizon; default mode still trades daily overlapping horizon forecasts. It is a historical simulation, not live paper trading or a profitability guarantee.
 - **Scenario Lab:** Monte Carlo, first-passage, regime, and shock tools are descriptive models of the historical return distribution, not predictions of the future.
 - **News sentiment:** sentiment helpers referenced in older docs are no longer part of the app; forecasts are based purely on market data.
 - **Persistence:** trained classical ML models are saved to `artifacts/models/` and reused across sessions; persistence does not imply versioning, lineage, or production model governance.

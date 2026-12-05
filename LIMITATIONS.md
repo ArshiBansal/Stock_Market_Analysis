@@ -88,11 +88,11 @@ Permutation importance measures how much a feature's shuffle degrades holdout MA
 
 ### Prediction intervals are approximate
 
-The AI Forecast screen adds split-conformal prediction intervals calibrated on the chronological holdout. Coverage is finite-sample approximate and can degrade under distribution shift, regime change, or non-exchangeable data. A band on a chart is **not a calibrated confidence statement** about the future.
+The AI Forecast screen calibrates split-conformal prediction intervals on an earlier chronological holdout split and reports empirical coverage on a separate later split. Coverage is finite-sample approximate and can degrade under distribution shift, regime change, or non-exchangeable data. A band on a chart is **not a guarantee** about the future.
 
 ### Backtest and signal caveats
 
-The Research hub exposes the backtest engine with transaction costs, slippage, position sizing, and an optional stop-loss. Model predictions are produced per forecast origin over the selected horizon, then traded as a consecutive daily signal series; this overlapping-horizon treatment is an approximation. The non-overlapping **stride** mode (stride = horizon) reduces that overlap. Backtesting is a historical simulation, not live paper trading, and not a profitability guarantee.
+The Research hub exposes the backtest engine with transaction costs, slippage, position sizing, and an optional stop-loss. By default, predictions produced per forecast origin over the selected horizon are traded as a consecutive daily signal series, so forecast windows overlap. The non-overlapping **stride** mode (stride = horizon) instead holds each selected signal for the full horizon before acting on the next one. This remains a historical simulation, not live paper trading or a profitability guarantee.
 
 ### Scenario Lab is descriptive, not predictive
 
