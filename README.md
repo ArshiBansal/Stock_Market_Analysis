@@ -205,7 +205,7 @@ python -m pip install pytest
 python -m pytest -q
 ```
 
-Tests that fetch live quotes or ticker history depend on network access and Yahoo Finance responses.
+Market-data tests use deterministic fixtures and do not call Yahoo Finance. GitHub Actions runs the test suite on pushes and pull requests.
 
 <h2 align="center" id="project-map">⌘ Find your way around the project</h2>
 

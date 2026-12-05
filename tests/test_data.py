@@ -7,6 +7,7 @@ import pytest
 import pandas as pd
 import numpy as np
 
+import data.fetch as fetch_module
 from data.fetch import (
     validate_tickers,
     fetch_ohlcv,
@@ -28,17 +29,38 @@ from data.preprocess import (
 def sample_ohlcv():
     """Create a small synthetic OHLCV DataFrame."""
     dates = pd.date_range("2024-01-01", periods=10, freq="B")
+    rng = np.random.default_rng(42)
     df = pd.DataFrame({
-        "Open":   np.random.uniform(100, 110, 10),
-        "High":   np.random.uniform(110, 120, 10),
-        "Low":    np.random.uniform(90, 100, 10),
-        "Close":  np.random.uniform(100, 115, 10),
-        "Volume": np.random.randint(1_000_000, 5_000_000, 10),
+        "Open":   rng.uniform(100, 110, 10),
+        "High":   rng.uniform(110, 120, 10),
+        "Low":    rng.uniform(90, 100, 10),
+        "Close":  rng.uniform(100, 115, 10),
+        "Volume": rng.integers(1_000_000, 5_000_000, 10),
     }, index=dates)
     # Ensure High >= Open/Close and Low <= Open/Close
     df["High"] = df[["Open", "Close", "High"]].max(axis=1)
     df["Low"]  = df[["Open", "Close", "Low"]].min(axis=1)
     return df
+
+
+@pytest.fixture
+def mock_yfinance(monkeypatch, sample_ohlcv):
+    """Provide deterministic Yahoo Finance responses without network access."""
+    class FakeTicker:
+        info = {"currency": "USD", "exchange": "TEST", "shortName": "Test Company"}
+
+        def __init__(self, ticker):
+            self.ticker = ticker
+
+        def history(self, **kwargs):
+            return sample_ohlcv.copy()
+
+    monkeypatch.setattr(fetch_module.yf, "Ticker", FakeTicker)
+    fetch_ohlcv.clear()
+    fetch_latest_quote.clear()
+    yield
+    fetch_ohlcv.clear()
+    fetch_latest_quote.clear()
 
 
 @pytest.fixture
@@ -52,8 +74,8 @@ def ohlcv_with_missing(sample_ohlcv):
 # ----------------------------------------------------------------------
 # Tests – fetch
 # ----------------------------------------------------------------------
-def test_validate_tickers_basic():
-    """Validate a small list of well-known tickers."""
+def test_validate_tickers_basic(mock_yfinance):
+    """Validate tickers against a controlled history response."""
     tickers = ["AAPL", "MSFT"]
     valid, failed = validate_tickers(tickers, max_workers=2)
     
@@ -63,8 +85,8 @@ def test_validate_tickers_basic():
     assert len(valid) + len(failed) == len(tickers)
 
 
-def test_fetch_ohlcv_single_ticker():
-    """Fetch OHLCV for a single liquid ticker."""
+def test_fetch_ohlcv_single_ticker(mock_yfinance):
+    """Fetch OHLCV from a controlled history response."""
     result = fetch_ohlcv("AAPL", period="1mo", interval="1d")
     
     assert isinstance(result, dict)
@@ -77,8 +99,8 @@ def test_fetch_ohlcv_single_ticker():
         assert isinstance(df.index, pd.DatetimeIndex)
 
 
-def test_fetch_latest_quote():
-    """Fetch latest quote structure."""
+def test_fetch_latest_quote(mock_yfinance):
+    """Build the latest quote from a controlled history response."""
     quote = fetch_latest_quote("AAPL")
     
     assert isinstance(quote, dict)
