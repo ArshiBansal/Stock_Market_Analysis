@@ -6,6 +6,7 @@ Simple event-driven backtest with transaction costs, slippage and position sizin
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from typing import Any, Dict, Optional
 
 import numpy as np
@@ -63,66 +64,66 @@ def run_backtest(
     if config is None:
         config = BacktestConfig()
 
+    _validate_config(config)
+
     prices = pd.Series(prices).astype(float)
     n = len(prices)
-    if len(signals) != n:
-        raise ValueError("signals must align with prices")
+    if n == 0:
+        raise ValueError("prices must not be empty")
+    if not np.isfinite(prices.to_numpy()).all() or (prices <= 0).any():
+        raise ValueError("prices must be finite and greater than zero")
 
-    capital = config.initial_capital
+    signals = np.asarray(signals, dtype=float)
+    if signals.ndim != 1 or len(signals) != n:
+        raise ValueError("signals must align with prices")
+    if not np.isfinite(signals).all():
+        raise ValueError("signals must contain only finite values")
+
+    cash = float(config.initial_capital)
     position = 0.0  # shares held
     entry_price = 0.0
+    entry_fee = 0.0
     equity = np.zeros(n)
     trades = 0
     wins = 0
-    prev_signal = 0.0
+    cost_rate = (config.transaction_cost_bps + config.slippage_bps) / 1e4
+
+    def close_position(price: float) -> None:
+        nonlocal cash, position, entry_price, entry_fee, trades, wins
+
+        exit_fee = abs(position * price) * cost_rate
+        realized_pnl = position * (price - entry_price) - entry_fee - exit_fee
+        cash += position * price - exit_fee
+        wins += realized_pnl > 0
+        trades += 1
+        position = 0.0
+        entry_price = 0.0
+        entry_fee = 0.0
 
     for i in range(n):
         price = float(prices.iloc[i])
-        signal = float(signals[i])
+        signal = float(np.sign(signals[i]))
 
-        # Exit on stop loss
+        stop_hit = False
         if position != 0 and config.stop_loss is not None:
-            ret = (price - entry_price) / entry_price if position > 0 else (entry_price - price) / entry_price
-            if ret <= config.stop_loss:
-                # close position
-                proceeds = position * price * (1 - config.transaction_cost_bps / 1e4 - config.slippage_bps / 1e4)
-                capital = proceeds
-                if (position > 0 and price > entry_price) or (position < 0 and price < entry_price):
-                    wins += 1
-                trades += 1
-                position = 0.0
-                entry_price = 0.0
+            position_return = np.sign(position) * (price - entry_price) / entry_price
+            stop_hit = position_return <= config.stop_loss
 
-        # Enter / flip position when signal changes
-        if signal != 0 and signal != prev_signal:
-            # close existing
-            if position != 0:
-                proceeds = position * price * (1 - config.transaction_cost_bps / 1e4 - config.slippage_bps / 1e4)
-                pnl = proceeds - position * entry_price
-                capital += proceeds
-                if pnl > 0:
-                    wins += 1
-                trades += 1
-            # open new
-            trade_capital = capital * config.position_size
-            shares = (trade_capital / price) * (1 if signal > 0 else -1)
-            cost = trade_capital * (config.transaction_cost_bps / 1e4 + config.slippage_bps / 1e4)
-            capital -= cost
-            position = shares
+        if position != 0 and (signal != np.sign(position) or stop_hit):
+            close_position(price)
+
+        if position == 0 and signal != 0 and not stop_hit and config.position_size > 0:
+            trade_capital = (cash + position * price) * config.position_size
+            position = signal * trade_capital / price
+            entry_fee = trade_capital * cost_rate
+            cash -= position * price + entry_fee
             entry_price = price
 
-        # mark-to-market equity
-        equity[i] = capital + position * price
-        prev_signal = signal
+        equity[i] = cash + position * price
 
-    # close final position
     if position != 0:
-        price = float(prices.iloc[-1])
-        proceeds = position * price * (1 - config.transaction_cost_bps / 1e4 - config.slippage_bps / 1e4)
-        capital += proceeds
-        if (position > 0 and price > entry_price) or (position < 0 and price < entry_price):
-            wins += 1
-        trades += 1
+        close_position(float(prices.iloc[-1]))
+        equity[-1] = cash
 
     equity_series = pd.Series(equity, index=prices.index)
     returns_series = equity_series.pct_change().fillna(0)
@@ -140,3 +141,34 @@ def run_backtest(
         var=value_at_risk(returns_series),
         final_value=float(equity_series.iloc[-1]),
     )
+
+
+def _validate_config(config: BacktestConfig) -> None:
+    numeric_fields = {
+        "initial_capital": config.initial_capital,
+        "position_size": config.position_size,
+        "transaction_cost_bps": config.transaction_cost_bps,
+        "slippage_bps": config.slippage_bps,
+    }
+    for name, value in numeric_fields.items():
+        if isinstance(value, bool) or not isinstance(value, (int, float, np.number)):
+            raise ValueError(f"{name} must be a finite number")
+        if not math.isfinite(float(value)):
+            raise ValueError(f"{name} must be a finite number")
+
+    if config.initial_capital <= 0:
+        raise ValueError("initial_capital must be greater than zero")
+    if not 0 <= config.position_size <= 1:
+        raise ValueError("position_size must be between zero and one")
+    if config.transaction_cost_bps < 0 or config.slippage_bps < 0:
+        raise ValueError("transaction costs and slippage must not be negative")
+    if config.transaction_cost_bps + config.slippage_bps >= 10_000:
+        raise ValueError("combined transaction costs and slippage must be below 10000 bps")
+    if config.stop_loss is not None:
+        if (
+            isinstance(config.stop_loss, bool)
+            or not isinstance(config.stop_loss, (int, float, np.number))
+            or not math.isfinite(float(config.stop_loss))
+            or not -1 <= config.stop_loss < 0
+        ):
+            raise ValueError("stop_loss must be a finite negative fraction no lower than -1")

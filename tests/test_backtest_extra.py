@@ -45,3 +45,64 @@ def test_backtest_all_flat_no_trades():
     result = run_backtest(prices, signals, BacktestConfig())
     assert result.trades == 0
     assert result.final_value == pytest.approx(BacktestConfig().initial_capital)
+
+
+@pytest.mark.parametrize(
+    ("prices", "signals", "expected_value"),
+    [
+        ([100, 110], [1, 0], 11_000),
+        ([100, 90], [-1, 0], 11_000),
+    ],
+)
+def test_backtest_closes_long_and_short_positions_with_correct_equity(
+    prices, signals, expected_value
+):
+    result = run_backtest(
+        pd.Series(prices),
+        np.array(signals),
+        BacktestConfig(transaction_cost_bps=0, slippage_bps=0),
+    )
+
+    assert result.final_value == pytest.approx(expected_value)
+    assert result.equity_curve.iloc[-1] == pytest.approx(expected_value)
+    assert result.trades == 1
+
+
+def test_backtest_closing_position_accounts_for_both_sides_costs():
+    result = run_backtest(
+        pd.Series([100, 100]),
+        np.array([1, 0]),
+        BacktestConfig(transaction_cost_bps=10, slippage_bps=0),
+    )
+
+    assert result.final_value == pytest.approx(9_980)
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        BacktestConfig(initial_capital=0),
+        BacktestConfig(position_size=-0.1),
+        BacktestConfig(position_size=1.1),
+        BacktestConfig(transaction_cost_bps=-1),
+        BacktestConfig(slippage_bps=10_000),
+        BacktestConfig(stop_loss=0.1),
+    ],
+)
+def test_backtest_rejects_invalid_configuration(config):
+    with pytest.raises(ValueError):
+        run_backtest(pd.Series([100]), np.array([0]), config)
+
+
+@pytest.mark.parametrize(
+    ("prices", "signals"),
+    [
+        ([], []),
+        ([0], [1]),
+        ([100, np.nan], [1, 0]),
+        ([100], [np.inf]),
+    ],
+)
+def test_backtest_rejects_invalid_inputs(prices, signals):
+    with pytest.raises(ValueError):
+        run_backtest(pd.Series(prices), np.array(signals))

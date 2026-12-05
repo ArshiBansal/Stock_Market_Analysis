@@ -5,6 +5,8 @@ Forecast chart, horizon, selected model, latest observed timestamp and limitatio
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Any, Dict
 
 import streamlit as st
@@ -33,6 +35,20 @@ from config import (
     FORECAST_INTERVAL_LEVELS,
     DEFAULT_INTERVAL_LEVEL,
 )
+
+
+def _model_artifact_name(model_name: str, horizon: int, start_date, end_date) -> str:
+    identity = json.dumps(
+        [
+            model_name,
+            horizon,
+            str(start_date) if start_date else None,
+            str(end_date) if end_date else None,
+        ],
+        separators=(",", ":"),
+    )
+    digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:12]
+    return f"{model_name}_{horizon}_{digest}"
 
 
 def render_ai_forecast(filters: Dict[str, Any]) -> None:
@@ -127,13 +143,15 @@ def render_ai_forecast(filters: Dict[str, Any]) -> None:
                     point_forecast_return = float(model.predict(latest_features)[0])
 
                 elif selected_model in ML_MODEL_MAP:
-                    model_path_key = f"{ticker}_{selected_model}"
-                    if model_exists(selected_model, ticker):
-                        model = load_model(selected_model, ticker)
+                    artifact_name = _model_artifact_name(
+                        selected_model, horizon, start_date, end_date
+                    )
+                    if model_exists(artifact_name, ticker):
+                        model = load_model(artifact_name, ticker)
                     else:
                         model = get_ml_model(selected_model, scale=True)
                         model.fit(X_train, y_train)
-                        save_model(model, selected_model, ticker)
+                        save_model(model, artifact_name, ticker)
                     test_preds = model.predict(X_test)
                     point_forecast_return = float(model.predict(latest_features)[0])
 
@@ -142,13 +160,15 @@ def render_ai_forecast(filters: Dict[str, Any]) -> None:
                         f"Deep-learning model **{selected_model}** is best explored in the "
                         "Neural Networks tab. Falling back to XGBoost for this view."
                     )
-                    model_path_key = "ticker_XGBoost"
-                    if model_exists("XGBoost", ticker):
-                        model = load_model("XGBoost", ticker)
+                    artifact_name = _model_artifact_name(
+                        "XGBoost", horizon, start_date, end_date
+                    )
+                    if model_exists(artifact_name, ticker):
+                        model = load_model(artifact_name, ticker)
                     else:
                         model = get_ml_model("XGBoost", scale=True)
                         model.fit(X_train, y_train)
-                        save_model(model, "XGBoost", ticker)
+                        save_model(model, artifact_name, ticker)
                     test_preds = model.predict(X_test)
                     point_forecast_return = float(model.predict(latest_features)[0])
 

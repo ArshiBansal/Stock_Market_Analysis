@@ -72,6 +72,7 @@ def render_sidebar() -> Dict[str, Any]:
 
     if start_date > end_date:
         st.sidebar.error("Start date must be before end date")
+        st.stop()
 
     # ------------------------------------------------------------------
     # Forecast settings
