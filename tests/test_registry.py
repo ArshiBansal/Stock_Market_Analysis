@@ -57,3 +57,15 @@ def test_log_injects_run_id_and_timestamp(tmp_registry):
     df = registry.load_experiments()
     assert df.iloc[0]["run_id"]
     assert df.iloc[0]["timestamp"]
+
+
+def test_log_adds_reproducibility_metadata_and_preserves_custom_metadata(tmp_registry):
+    registry.log_experiment({
+        "ticker": "NVDA",
+        "run_metadata": {"data": {"provider": "fixture"}},
+    })
+
+    metadata = registry.load_experiments().iloc[0]["run_metadata"]
+    assert metadata["random_seed"] == registry.RANDOM_SEED
+    assert metadata["data"] == {"provider": "fixture"}
+    assert {"python", "numpy", "pandas", "scikit-learn", "yfinance"} <= set(metadata["environment"])

@@ -8,15 +8,44 @@ No database: each run is one JSON line in ``artifacts/experiments/experiments.js
 from __future__ import annotations
 
 import json
+import platform
 import uuid
 from datetime import datetime, timezone
+from importlib.metadata import PackageNotFoundError, version
 from typing import Any, Dict, List
 
 import pandas as pd
 
-from config import EXPERIMENTS_DIR
+from config import EXPERIMENTS_DIR, RANDOM_SEED
 
 EXPERIMENTS_FILE = EXPERIMENTS_DIR / "experiments.jsonl"
+
+
+def _default_run_metadata() -> Dict[str, Any]:
+    """Return environment details that help explain how a run was produced."""
+    packages = (
+        "numpy",
+        "pandas",
+        "scikit-learn",
+        "yfinance",
+        "ta",
+        "xgboost",
+        "lightgbm",
+        "prophet",
+    )
+    versions = {}
+    for package in packages:
+        try:
+            versions[package] = version(package)
+        except PackageNotFoundError:
+            continue
+    return {
+        "random_seed": RANDOM_SEED,
+        "environment": {
+            "python": platform.python_version(),
+            **versions,
+        },
+    }
 
 
 def _ensure_file() -> None:
@@ -39,6 +68,20 @@ def log_experiment(record: Dict[str, Any]) -> str:
     payload.update(record)
     payload["run_id"] = run_id
     payload["timestamp"] = timestamp
+
+    supplied_metadata = payload.get("run_metadata") or {}
+    if not isinstance(supplied_metadata, dict):
+        raise TypeError("run_metadata must be a dictionary")
+    run_metadata = _default_run_metadata()
+    run_metadata.update(supplied_metadata)
+    environment_metadata = supplied_metadata.get("environment", {})
+    if not isinstance(environment_metadata, dict):
+        raise TypeError("run_metadata.environment must be a dictionary")
+    run_metadata["environment"] = {
+        **run_metadata["environment"],
+        **environment_metadata,
+    }
+    payload["run_metadata"] = run_metadata
 
     with EXPERIMENTS_FILE.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(payload, default=str) + "\n")

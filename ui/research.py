@@ -405,6 +405,11 @@ def _render_backtest(ticker: str, start_date, end_date, horizon: int) -> None:
 
     record = st.checkbox("Record this run to the experiment registry", value=True)
     if record:
+        model_parameters = (
+            model.get_params(deep=True)
+            if callable(getattr(model, "get_params", None))
+            else None
+        )
         run_id = log_experiment({
             "category": "backtest",
             "ticker": ticker,
@@ -419,6 +424,34 @@ def _render_backtest(ticker: str, start_date, end_date, horizon: int) -> None:
             "sharpe": summary["sharpe"],
             "max_drawdown_pct": summary["max_drawdown_pct"],
             "trades": summary["trades"],
+            "run_metadata": {
+                "data": {
+                    "provider": "Yahoo Finance",
+                    "adapter": "yfinance",
+                    "interval": "1d",
+                    "auto_adjust": True,
+                    "requested_start": str(start_date) if start_date else None,
+                    "requested_end": str(end_date) if end_date else None,
+                    "observed_start": df.index.min().isoformat(),
+                    "observed_end": df.index.max().isoformat(),
+                    "rows": len(df),
+                    "evaluation_start": X_test.index.min().isoformat(),
+                    "evaluation_end": X_test.index.max().isoformat(),
+                    "evaluation_rows": len(X_test),
+                },
+                "settings": {
+                    "test_size": 0.2,
+                    "gap": horizon,
+                    "signal_threshold": signal_threshold,
+                    "stride": horizon if stride_mode else 1,
+                    "initial_capital": initial_capital,
+                    "position_size": config.position_size,
+                    "transaction_cost_bps": transaction_cost_bps,
+                    "slippage_bps": slippage_bps,
+                    "stop_loss": stop_loss,
+                    "model_parameters": model_parameters,
+                },
+            },
         })
         st.success(f"Recorded run `{run_id[:8]}`.")
 

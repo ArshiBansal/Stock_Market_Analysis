@@ -168,7 +168,7 @@ The app is a local educational dashboard, not a hardened portfolio or financial-
 - **Optional assets:** SHAP can require a first-use import/download; install with `pip install shap` (permutation importance works without it).
 - **Performance varies:** training time and memory use depend on the machine, data span, and model, especially for neural networks, SHAP, and hyperparameter tuning.
 - **Experiment registry is lightweight:** runs are appended to `artifacts/experiments/experiments.jsonl`; there is no rotation or database. Clear old records periodically.
-- **Reproducing a run takes notes:** capture the ticker, date range, observation timestamp, missing-data policy, model, parameters, test fraction, and package environment.
+- **Reproducing a run still requires its market-data snapshot:** backtest entries record the requested and observed date windows, Yahoo Finance/yfinance provenance, backtest and estimator settings, configured random seed, and key package versions. The registry does not archive input prices, so provider revisions or missing observations can change a rerun.
 
 <h2 align="center" id="a-careful-way-to-use-the-dashboard">A careful way to use the dashboard</h2>
 
