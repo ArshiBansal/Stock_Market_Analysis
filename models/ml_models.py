@@ -172,7 +172,9 @@ def get_ml_model(
 
     model = ML_MODEL_MAP[name](**kwargs)
 
-    if scale:
+    # Prophet requires the original datetime-indexed frame; scaling would turn
+    # it into an ndarray and discard the dates used by the wrapper.
+    if scale and name != "Prophet":
         return Pipeline([
             ("scaler", StandardScaler()),
             ("model", model),

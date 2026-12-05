@@ -265,7 +265,7 @@ def _render_backtest(ticker: str, start_date, end_date, horizon: int) -> None:
         stride_mode = st.checkbox(
             "Non-overlapping signals (stride = horizon)",
             value=False,
-            help="Keeps every horizon-th signal so trades do not overlap in the return window.",
+            help="Uses every horizon-th forecast and holds its signal for the full horizon.",
         )
     with c4:
         initial_capital = st.number_input(
@@ -359,8 +359,8 @@ def _render_backtest(ticker: str, start_date, end_date, horizon: int) -> None:
 
     st.caption(
         "Signals are produced per forecast origin over the selected horizon; the engine "
-        "trades them as a daily series. Enable non-overlapping mode to reduce the "
-        "overlapping-horizon approximation."
+        "trades them as a daily series. Non-overlapping mode holds each selected forecast "
+        "signal for the full horizon."
     )
 
     st.subheader("Equity Curve")

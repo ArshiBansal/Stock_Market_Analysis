@@ -1,5 +1,5 @@
 """
-Zephyr – Tab 6: AI Forecast
+Zephyr – Tab 3: AI Forecast
 Forecast chart, horizon, selected model, latest observed timestamp and limitations.
 """
 
@@ -51,8 +51,18 @@ def _model_artifact_name(model_name: str, horizon: int, start_date, end_date) ->
     return f"{model_name}_{horizon}_{digest}"
 
 
+def _split_calibration_and_evaluation(X, y, horizon: int):
+    """Split the chronological holdout into disjoint calibration/evaluation sets."""
+    X_calibration, X_eval, y_calibration, y_eval = chronological_split(
+        X, y, test_size=0.5, gap=horizon
+    )
+    if X_calibration.empty or X_eval.empty:
+        return None
+    return X_calibration, X_eval, y_calibration, y_eval
+
+
 def render_ai_forecast(filters: Dict[str, Any]) -> None:
-    st.header("6. AI Forecast")
+    st.header("3. AI Forecast")
     st.caption("Single-model forecast for the selected trading-day horizon")
 
     ticker = filters.get("ticker")
@@ -87,7 +97,7 @@ def render_ai_forecast(filters: Dict[str, Any]) -> None:
         options=FORECAST_INTERVAL_LEVELS,
         value=DEFAULT_INTERVAL_LEVEL,
         format_func=lambda v: f"{int(v * 100)}%",
-        help="Split-conformal interval around the point forecast (calibrated on the test set)",
+        help="Split-conformal interval calibrated on an earlier holdout partition",
     )
 
     if stale:
@@ -125,6 +135,11 @@ def render_ai_forecast(filters: Dict[str, Any]) -> None:
     X_train, X_test, y_train, y_test = chronological_split(
         X, y, test_size=0.2, gap=horizon
     )
+    calibration_split = _split_calibration_and_evaluation(X_test, y_test, horizon)
+    if calibration_split is None:
+        st.error("Not enough holdout data for separate calibration and evaluation sets.")
+        return
+    X_calibration, X_eval, y_calibration, y_eval = calibration_split
     latest_features = df[get_feature_columns(df)].iloc[[-1]]
 
     # ------------------------------------------------------------------
@@ -139,7 +154,8 @@ def render_ai_forecast(filters: Dict[str, Any]) -> None:
                     else:
                         model = NaiveLastReturn(horizon=horizon)
                     model.fit(X_train, y_train)
-                    test_preds = model.predict(X_test)
+                    calibration_preds = model.predict(X_calibration)
+                    eval_preds = model.predict(X_eval)
                     point_forecast_return = float(model.predict(latest_features)[0])
 
                 elif selected_model in ML_MODEL_MAP:
@@ -152,7 +168,8 @@ def render_ai_forecast(filters: Dict[str, Any]) -> None:
                         model = get_ml_model(selected_model, scale=True)
                         model.fit(X_train, y_train)
                         save_model(model, artifact_name, ticker)
-                    test_preds = model.predict(X_test)
+                    calibration_preds = model.predict(X_calibration)
+                    eval_preds = model.predict(X_eval)
                     point_forecast_return = float(model.predict(latest_features)[0])
 
                 else:
@@ -169,14 +186,17 @@ def render_ai_forecast(filters: Dict[str, Any]) -> None:
                         model = get_ml_model("XGBoost", scale=True)
                         model.fit(X_train, y_train)
                         save_model(model, artifact_name, ticker)
-                    test_preds = model.predict(X_test)
+                    calibration_preds = model.predict(X_calibration)
+                    eval_preds = model.predict(X_eval)
                     point_forecast_return = float(model.predict(latest_features)[0])
 
-                metrics = evaluate_regression(y_test, test_preds)
+                metrics = evaluate_regression(y_eval, eval_preds)
 
-                # Split-conformal interval (calibrated on the holdout)
-                q_half = conformal_half_width(y_test, test_preds, alpha=1 - interval_level)
-                coverage = interval_coverage(y_test, test_preds, q_half)
+                # Calibrate on an earlier split and report coverage on later data.
+                q_half = conformal_half_width(
+                    y_calibration, calibration_preds, alpha=1 - interval_level
+                )
+                coverage = interval_coverage(y_eval, eval_preds, q_half)
 
             except Exception as e:
                 st.error(f"Forecast generation failed: {e}")
@@ -185,14 +205,14 @@ def render_ai_forecast(filters: Dict[str, Any]) -> None:
         # ------------------------------------------------------------------
         # Results
         # ------------------------------------------------------------------
-        st.subheader("Test-Set Performance")
+        st.subheader("Evaluation-Set Performance")
         m1, m2, m3 = st.columns(3)
         m1.metric("MAE", f"{metrics['MAE']:.6f}")
         m2.metric("RMSE", f"{metrics['RMSE']:.6f}")
         m3.metric("Directional Accuracy", f"{metrics['DirectionalAccuracy']:.1f}%")
 
-        # Interval calibration summary
-        st.subheader("Prediction Interval Calibration")
+        # Interval evaluation summary
+        st.subheader("Prediction Interval Evaluation")
         c1, c2 = st.columns(2)
         c1.metric(
             f"{int(interval_level * 100)}% Interval Half-Width",
@@ -202,7 +222,7 @@ def render_ai_forecast(filters: Dict[str, Any]) -> None:
         c2.metric(
             "Empirical Coverage",
             f"{coverage:.1f}%",
-            help="Share of holdout points that fall inside the interval",
+            help="Share of later evaluation points inside the calibrated interval",
         )
 
         # Point forecast interpretation
@@ -232,19 +252,19 @@ def render_ai_forecast(filters: Dict[str, Any]) -> None:
                 f"[{lo_ret*100:+.3f}%, {hi_ret*100:+.3f}%]",
             )
 
-        # Forecast vs Actual chart (test period) with interval band
-        st.subheader("Forecast vs Actual (Test Period)")
+        # Forecast vs actual on the later evaluation period, with calibration band.
+        st.subheader("Forecast vs Actual (Evaluation Period)")
         fig = go.Figure()
         fig.add_trace(go.Scatter(
-            x=y_test.index,
-            y=y_test.values,
+            x=y_eval.index,
+            y=y_eval.values,
             mode="lines",
             name="Actual Return",
             line=dict(color="black"),
         ))
         fig.add_trace(go.Scatter(
-            x=y_test.index,
-            y=test_preds + q_half,
+            x=y_eval.index,
+            y=eval_preds + q_half,
             mode="lines",
             name=f"Upper ({int(interval_level*100)}%)",
             line=dict(width=0),
@@ -252,8 +272,8 @@ def render_ai_forecast(filters: Dict[str, Any]) -> None:
             hoverinfo="skip",
         ))
         fig.add_trace(go.Scatter(
-            x=y_test.index,
-            y=test_preds - q_half,
+            x=y_eval.index,
+            y=eval_preds - q_half,
             mode="lines",
             name=f"Lower ({int(interval_level*100)}%)",
             line=dict(width=0),
@@ -262,14 +282,14 @@ def render_ai_forecast(filters: Dict[str, Any]) -> None:
             hoverinfo="skip",
         ))
         fig.add_trace(go.Scatter(
-            x=y_test.index,
-            y=test_preds,
+            x=y_eval.index,
+            y=eval_preds,
             mode="lines",
             name="Predicted Return",
             line=dict(color="orange"),
         ))
         fig.update_layout(
-            title=f"{selected_model} – {horizon}-Trading-Day Test Set",
+            title=f"{selected_model} – {horizon}-Trading-Day Evaluation Set",
             xaxis_title="Forecast origin",
             yaxis_title=f"{horizon}-day cumulative return",
             height=400,
@@ -284,8 +304,8 @@ def render_ai_forecast(filters: Dict[str, Any]) -> None:
             - Forecasts are for educational purposes only and are **not financial advice**.
             - Models use only information available at prediction time (no future leakage).
             - Short-horizon forecasts are noisy; directional accuracy is often close to chance.
-            - Prediction intervals use split-conformal calibration on the holdout; coverage is
-              approximate and can degrade under regime change or distribution shift.
+            - Prediction intervals are calibrated on an earlier holdout split and evaluated
+              on a separate later split; coverage can degrade under regime change.
             - Market regime changes, news events and liquidity can invalidate historical patterns.
             - Always combine quantitative signals with fundamental and risk analysis.
             """

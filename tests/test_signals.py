@@ -28,11 +28,10 @@ def test_threshold_validation():
         signals_from_predictions([0.1], threshold=float("nan"))
 
 
-def test_strided_keeps_every_nth():
-    preds = np.array([0.05, 0.05, 0.05, 0.05, 0.05])
+def test_strided_holds_each_selected_signal_for_the_stride():
+    preds = np.array([0.05, -0.05, -0.05, -0.05, 0.05])
     sig = signals_from_predictions_strided(preds, threshold=0.01, stride=2)
-    # Only indices 0, 2, 4 kept
-    assert sig.tolist() == [1, 0, 1, 0, 1]
+    assert sig.tolist() == [1, 1, -1, -1, 1]
 
 
 def test_strided_stride_validation():

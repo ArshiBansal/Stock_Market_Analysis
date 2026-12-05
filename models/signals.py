@@ -39,12 +39,11 @@ def signals_from_predictions_strided(
     stride: int = 1,
 ) -> np.ndarray:
     """
-    Non-overlapping variant.
+    Non-overlapping variant that holds each selected signal for ``stride`` rows.
 
-    Keeps every ``stride``-th prediction (others set to ``0``/flat) so that, when
-    ``stride`` equals the forecast horizon, consecutive traded signals do not
-    overlap in the return window. Reduces the overlapping-horizon approximation
-    inherent in ``signals_from_predictions``.
+    Uses every ``stride``-th prediction and carries its signal forward until the
+    next selected prediction. When ``stride`` equals the forecast horizon, each
+    forecast is held for its full horizon instead of being closed on the next row.
     """
     threshold = _validate_threshold(threshold)
     if isinstance(stride, bool) or not isinstance(stride, int) or stride < 1:
@@ -54,5 +53,6 @@ def signals_from_predictions_strided(
     base = signals_from_predictions(p, threshold=threshold)
 
     strided = np.zeros_like(base, dtype=int)
-    strided[::stride] = base[::stride]
+    for start in range(0, len(base), stride):
+        strided[start : start + stride] = base[start]
     return strided

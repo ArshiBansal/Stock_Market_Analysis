@@ -90,7 +90,7 @@ Experiments can compare simple references, classical regressors, Prophet, and se
 
 ### Prophet
 
-Prophet is wrapped as an scikit-learn-style regressor (`_ProphetWrapper`) in `models.ml_models`. It receives the feature frame and the close-price target, fits an additive trend/seasonality model on the date index, and predicts the horizon return at each feature row. Like the other models, it is evaluated on the chronological holdout and is not a recursively generated price path.
+Prophet is wrapped as a regressor (`_ProphetWrapper`) in `models.ml_models`. It receives the datetime-indexed feature frame and the selected-horizon return target, fits an additive trend/seasonality model on the date index, and predicts the horizon return at each feature row. Scaling is not applied because Prophet requires the original dates. Like the other models, it is evaluated on chronological data and is not a recursively generated price path.
 
 ## 06 · Read the scorecard carefully
 
@@ -114,7 +114,7 @@ The app also plots predicted and actual returns and, where available, model trai
 
 ## 07 · From score to displayed forecast
 
-The AI Forecast screen fits the selected baseline or classical ML model on the training partition, reports its holdout metrics, then estimates the selected horizon's cumulative return from the latest feature row. It displays the latest quote as context and calculates an illustrative implied price as:
+The AI Forecast screen fits the selected baseline or classical ML model on the training partition. It divides the later chronological holdout into an earlier calibration partition and a separate evaluation partition, with a horizon-sized gap between them. The point metrics and interval coverage are reported on the evaluation partition; the prediction interval width is calibrated only on the calibration partition. The screen then estimates the selected horizon's cumulative return from the latest feature row. It displays the latest quote as context and calculates an illustrative implied price as:
 
 ```text
 illustrative price = latest quote × (1 + predicted horizon return)
@@ -138,7 +138,7 @@ To avoid re-fetching and re-engineering data when the user switches tabs, `data.
 
 ## 07b · Backtesting engine
 
-The backtest engine (`models.backtest`) simulates executing a directional signal series on historical prices. It supports:
+The backtest engine (`models.backtest`) simulates executing a directional signal series on historical prices. In non-overlapping mode, the selected forecast signal is held for the selected horizon before the next forecast is acted on. The default mode instead trades daily signals from overlapping horizon forecasts. It supports:
 
 - **Position sizing:** a configurable fraction of capital is deployed per trade.
 - **Transaction costs and slippage:** basis-point costs are applied on each trade side.
