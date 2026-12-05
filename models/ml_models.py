@@ -34,6 +34,7 @@ try:
     from prophet import Prophet as _Prophet
     _HAS_PROPHET = True
 except ImportError:
+    _Prophet = None
     _HAS_PROPHET = False
 
 
@@ -107,18 +108,25 @@ def _make_lgbm(**kwargs):
 
 
 class _ProphetWrapper:
-    """sklearn-like wrapper around Prophet for close-price forecasting."""
+    """sklearn-like wrapper around Prophet for close-price forecasting.""
 
     def __init__(self, **kwargs):
         if not _HAS_PROPHET:
             raise ImportError("prophet is not installed")
+        if _Prophet is None:
+            raise ImportError("prophet is not available")
         self.model = _Prophet(**kwargs)
         self._fit_df = None
 
     def fit(self, X, y=None):
         df = X.copy()
         df["ds"] = df.index
-        df["y"] = df["Close"] if "Close" in df.columns else y
+        if "Close" in df.columns:
+            df["y"] = df["Close"]
+        elif y is not None:
+            df["y"] = y.to_numpy()
+        else:
+            raise ValueError("Prophet requires y or a Close column")
         self.model.fit(df)
         self._fit_df = df
         return self
