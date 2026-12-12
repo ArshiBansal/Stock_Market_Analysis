@@ -29,6 +29,6 @@ jobs:
         # are intentionally not required for the core test suite.
         run: >-
           python -m pip install
-          pytest numpy pandas scikit-learn streamlit yfinance ta plotly joblib
+          pytest numpy pandas scikit-learn streamlit yfinance ta plotly joblib python-dotenv
       - name: Run tests
         run: python -m pytest -q
