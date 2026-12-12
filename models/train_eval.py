@@ -21,6 +21,7 @@ from .dl_models import (
     train_dl_model,
     predict_dl,
 )
+from config import DEFAULT_ML_MODEL
 from utils.metrics import directional_accuracy, evaluate_forecast  # directional_accuracy re-exported for API stability
 
 
@@ -178,9 +179,7 @@ def run_model_comparison(
             "NaiveLastClose",
             "NaiveLastReturn",
             "RandomForest",
-            "XGBoost",
-            "LightGBM",
-            "LSTM",
+            "HistGradientBoosting",
         ]
 
     X_train, X_test, y_train, y_test = chronological_split(
@@ -223,7 +222,7 @@ def run_model_comparison(
 def walk_forward_validation(
     X: pd.DataFrame,
     y: pd.Series,
-    model_name: str = "XGBoost",
+    model_name: str = DEFAULT_ML_MODEL,
     n_splits: int = 5,
     horizon: int = 1,
     **model_kwargs,

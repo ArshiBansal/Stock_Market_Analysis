@@ -7,18 +7,27 @@ No database: each run is one JSON line in ``artifacts/experiments/experiments.js
 
 from __future__ import annotations
 
+import gzip
+import hashlib
+import io
 import json
+import logging
+import os
 import platform
+import re
 import uuid
 from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path, PurePosixPath
 from typing import Any, Dict, List
 
 import pandas as pd
 
-from config import EXPERIMENTS_DIR, RANDOM_SEED
+from config import EXPERIMENTS_DIR, RANDOM_SEED, VERSION
 
 EXPERIMENTS_FILE = EXPERIMENTS_DIR / "experiments.jsonl"
+_SNAPSHOT_INDEX_COLUMN = "__snapshot_timestamp__"
+logger = logging.getLogger(__name__)
 
 
 def _default_run_metadata() -> Dict[str, Any]:
@@ -32,6 +41,12 @@ def _default_run_metadata() -> Dict[str, Any]:
         "xgboost",
         "lightgbm",
         "prophet",
+        "tensorflow",
+        "shap",
+        "streamlit",
+        "plotly",
+        "joblib",
+        "python-dotenv",
     )
     versions = {}
     for package in packages:
@@ -41,6 +56,8 @@ def _default_run_metadata() -> Dict[str, Any]:
             continue
     return {
         "random_seed": RANDOM_SEED,
+        "project_version": VERSION,
+        "code_revision": os.getenv("GITHUB_SHA"),
         "environment": {
             "python": platform.python_version(),
             **versions,
@@ -50,6 +67,105 @@ def _default_run_metadata() -> Dict[str, Any]:
 
 def _ensure_file() -> None:
     EXPERIMENTS_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _snapshot_path(reference: Dict[str, Any]) -> Path:
+    if not isinstance(reference, dict):
+        raise ValueError("data snapshot reference must be a dictionary")
+    digest = reference.get("sha256")
+    relative_path = PurePosixPath(str(reference.get("path", "")))
+    if (
+        not isinstance(digest, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", digest)
+        or relative_path.parts != ("data_snapshots", f"{digest}.csv.gz")
+    ):
+        raise ValueError("invalid data snapshot reference")
+    return EXPERIMENTS_DIR / "data_snapshots" / f"{digest}.csv.gz"
+
+
+def save_data_snapshot(df: pd.DataFrame) -> Dict[str, Any]:
+    """Save a replayable, content-addressed CSV snapshot for an experiment."""
+    if not isinstance(df.index, pd.DatetimeIndex) or df.index.tz is not None:
+        raise ValueError("data snapshots require a timezone-naive DatetimeIndex")
+    if (
+        df.columns.has_duplicates
+        or any(not isinstance(column, str) for column in df.columns)
+        or _SNAPSHOT_INDEX_COLUMN in df.columns
+    ):
+        raise ValueError("data snapshot columns must be unique strings")
+
+    csv_bytes = df.to_csv(
+        index=True,
+        index_label=_SNAPSHOT_INDEX_COLUMN,
+        date_format="%Y-%m-%dT%H:%M:%S.%f",
+        float_format="%.17g",
+        lineterminator="\n",
+    ).encode("utf-8")
+    compressed = gzip.compress(csv_bytes, mtime=0)
+    digest = hashlib.sha256(compressed).hexdigest()
+    relative_path = f"data_snapshots/{digest}.csv.gz"
+    path = _snapshot_path({"path": relative_path, "sha256": digest})
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    if not path.exists() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+        temporary_path = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            temporary_path.write_bytes(compressed)
+            os.replace(temporary_path, path)
+        finally:
+            temporary_path.unlink(missing_ok=True)
+
+    return {
+        "path": relative_path,
+        "sha256": digest,
+        "format": "csv.gz",
+        "rows": len(df),
+        "columns": list(df.columns),
+        "dtypes": [str(dtype) for dtype in df.dtypes],
+        "index_name": df.index.name,
+        "index_dtype": str(df.index.dtype),
+        "captured_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def load_data_snapshot(reference: Dict[str, Any]) -> pd.DataFrame:
+    """Load a snapshot and verify its content hash before parsing."""
+    path = _snapshot_path(reference)
+    columns = reference.get("columns")
+    dtypes = reference.get("dtypes")
+    rows = reference.get("rows")
+    if (
+        not isinstance(columns, list)
+        or not isinstance(dtypes, list)
+        or len(columns) != len(dtypes)
+        or isinstance(rows, bool)
+        or not isinstance(rows, int)
+        or rows < 0
+    ):
+        raise ValueError("invalid data snapshot schema metadata")
+
+    compressed = path.read_bytes()
+    if hashlib.sha256(compressed).hexdigest() != reference["sha256"]:
+        raise ValueError("data snapshot checksum does not match its registry reference")
+
+    csv_bytes = gzip.decompress(compressed)
+    dtype_by_column = dict(zip(columns, dtypes))
+    frame = pd.read_csv(
+        io.BytesIO(csv_bytes),
+        index_col=0,
+        parse_dates=[0],
+        dtype=dtype_by_column,
+    )
+    if list(frame.columns) != columns:
+        raise ValueError("data snapshot columns do not match its registry reference")
+    if [str(dtype) for dtype in frame.dtypes] != dtypes:
+        raise ValueError("data snapshot dtypes do not match its registry reference")
+    if len(frame) != rows:
+        raise ValueError("data snapshot row count does not match its registry reference")
+    frame.index = pd.DatetimeIndex(frame.index, name=reference["index_name"])
+    if str(frame.index.dtype) != reference["index_dtype"]:
+        raise ValueError("data snapshot index type does not match its registry reference")
+    return frame
 
 
 def log_experiment(record: Dict[str, Any]) -> str:
@@ -119,13 +235,30 @@ def load_experiments() -> pd.DataFrame:
 
 def clear_experiments() -> int:
     """
-    Remove all experiment records. Returns the number of rows removed.
+    Remove experiment records and their referenced data snapshots.
+    Returns the number of registry rows removed.
     """
     if not EXPERIMENTS_FILE.exists():
         return 0
 
+    experiments = load_experiments()
+    snapshot_paths = set()
+    if "run_metadata" in experiments.columns:
+        for metadata in experiments["run_metadata"]:
+            if not isinstance(metadata, dict):
+                continue
+            data_metadata = metadata.get("data")
+            if not isinstance(data_metadata, dict) or "snapshot" not in data_metadata:
+                continue
+            try:
+                snapshot_paths.add(_snapshot_path(data_metadata["snapshot"]))
+            except ValueError as error:
+                logger.warning("Skipping invalid experiment snapshot reference: %s", error)
+
     count = sum(1 for line in EXPERIMENTS_FILE.read_text(encoding="utf-8").splitlines() if line.strip())
     EXPERIMENTS_FILE.write_text("", encoding="utf-8")
+    for path in snapshot_paths:
+        path.unlink(missing_ok=True)
     return count
 
 

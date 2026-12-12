@@ -5,7 +5,7 @@ Simple event-driven backtest with transaction costs, slippage and position sizin
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 from typing import Any, Dict, Optional
 
@@ -149,6 +149,17 @@ def run_backtest(
         var=value_at_risk(returns_series),
         final_value=float(equity_series.iloc[-1]),
     )
+
+
+def run_buy_and_hold(
+    prices: pd.Series,
+    config: Optional[BacktestConfig] = None,
+) -> BacktestResult:
+    """Run a cost-matched long-only benchmark using the same delayed fill rule."""
+    config = config or BacktestConfig()
+    benchmark_config = replace(config, stop_loss=None)
+    prices = pd.Series(prices)
+    return run_backtest(prices, np.ones(len(prices)), benchmark_config)
 
 
 def _validate_config(config: BacktestConfig) -> None:
