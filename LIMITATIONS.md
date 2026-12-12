@@ -80,7 +80,7 @@ The repository previously included VADER and FinBERT news-analysis helpers, but 
 
 ### Model availability and compute
 
-XGBoost, LightGBM, and Prophet are treated as optional imports in the model factory; an unavailable library prevents that estimator from running. LSTM and GRU require a compatible TensorFlow installation and sufficient sequence data. SHAP-based explainability is optional (`pip install shap`); when unavailable, permutation importance is used instead.
+XGBoost, LightGBM, Prophet, TensorFlow, and SHAP are optional integrations listed in `requirements-optional.txt`. An unavailable library prevents that estimator from running; baseline and core scikit-learn models remain available. When SHAP is unavailable, permutation importance is used instead.
 
 ### Explainability is an approximation
 
@@ -92,7 +92,7 @@ The AI Forecast screen calibrates split-conformal prediction intervals on an ear
 
 ### Backtest and signal caveats
 
-The Research hub exposes the backtest engine with transaction costs, slippage, position sizing, and an optional stop-loss. A signal calculated from a close is executed at the next observed close; same-close execution is not modeled. The final signal and any entry for which no later price observation remains are ignored. Existing positions are liquidated at the final available close. Stop-loss checks also use closes and cannot model intraday threshold crossings. This remains a historical simulation, not live paper trading or a profitability guarantee.
+The Research hub exposes the backtest engine with transaction costs, slippage, position sizing, and an optional stop-loss. A signal calculated from a close is executed at the next observed close; same-close execution is not modeled. The final signal and any entry for which no later price observation remains are ignored. Existing positions are liquidated at the final available close. Stop-loss checks also use closes and cannot model intraday threshold crossings. The displayed buy-and-hold benchmark uses the same delayed entry and costs but no stop-loss. Short trades do not model borrow fees, locate requirements, margin calls, volume, or liquidity. This remains a historical simulation, not live paper trading or a profitability guarantee.
 
 ### Scenario Lab is descriptive, not predictive
 
@@ -147,7 +147,7 @@ The anchor is the close matching the latest feature row used for the forecast; i
 
 ### Model selection in the forecast tab has a different scope
 
-The AI Forecast screen supports the listed baseline and classical ML branches, plus an approximate split-conformal interval. Selecting LSTM or GRU in the shared sidebar does not train a neural network in that screen; unsupported selections are routed to an XGBoost fallback. That fallback also depends on XGBoost being installed. Use the Models & Evaluation tab to run its separate LSTM/GRU experiment.
+The AI Forecast screen supports the listed baseline and classical ML branches, plus an approximate split-conformal interval. Selecting LSTM or GRU in the shared sidebar does not train a neural network in that screen; unsupported selections fall back to core scikit-learn `HistGradientBoosting`. Use the Models & Evaluation tab to run its separate LSTM/GRU experiment.
 
 <h2 align="center" id="5--context-missing-from-the-picture">05 · Context missing from the picture</h2>
 
@@ -165,10 +165,10 @@ The app is a local educational dashboard, not a hardened portfolio or financial-
 <h2 align="center" id="6--practical-and-operational-boundaries">06 · Practical and operational boundaries</h2>
 
 - **Internet required:** quotes and history are fetched at runtime; there is no offline market-data snapshot bundled with the application.
-- **Optional assets:** SHAP can require a first-use import/download; install with `pip install shap` (permutation importance works without it).
+- **Optional integrations:** install `requirements-optional.txt` only when using XGBoost, LightGBM, Prophet, TensorFlow, or SHAP. The base app and tests do not require those packages.
 - **Performance varies:** training time and memory use depend on the machine, data span, and model, especially for neural networks, SHAP, and hyperparameter tuning.
 - **Experiment registry is lightweight:** runs are appended to `artifacts/experiments/experiments.jsonl`; there is no rotation or database. Clear old records periodically.
-- **Reproducing a run still requires its market-data snapshot:** backtest entries record the requested and observed date windows, Yahoo Finance/yfinance provenance, backtest and estimator settings, configured random seed, and key package versions. The registry does not archive input prices, so provider revisions or missing observations can change a rerun.
+- **Snapshot scope:** recorded backtests retain the cleaned, feature-engineered dataset used by the run, with a SHA-256 checksum; `models.registry.load_data_snapshot()` validates the checksum before loading. This is not a raw Yahoo Finance response, and it does not make model execution identical across different hardware or library builds.
 
 <h2 align="center" id="a-careful-way-to-use-the-dashboard">A careful way to use the dashboard</h2>
 

@@ -16,7 +16,7 @@
 
 <br>
 
-`Python` &nbsp;·&nbsp; `Streamlit` &nbsp;·&nbsp; `Plotly` &nbsp;·&nbsp; `scikit-learn` &nbsp;·&nbsp; `TensorFlow`
+`Python` &nbsp;·&nbsp; `Streamlit` &nbsp;·&nbsp; `Plotly` &nbsp;·&nbsp; `scikit-learn` &nbsp;·&nbsp; `TensorFlow (optional)`
 
 </div>
 
@@ -166,7 +166,7 @@ Before the experiment, the feature pipeline turns historical OHLCV observations 
 
 ### 1 · Prepare Python
 
-Python **3.10 or newer** is a sensible starting point. TensorFlow and other scientific packages may have platform-specific installation requirements; use an environment supported by the versions available for your operating system.
+Python **3.10 or newer** is a sensible starting point. Optional sequence-model integrations such as TensorFlow may have platform-specific installation requirements; use an environment supported by the versions available for your operating system.
 
 ```powershell
 py -3.10 -m venv .venv
@@ -186,7 +186,13 @@ If PowerShell prevents environment activation, run the environment's Python dire
 python -m pip install -r requirements.txt
 ```
 
-The requirements include deep-learning libraries, so setup can be substantial. TensorFlow powers the LSTM/GRU screen.
+The core requirements install the dashboard and test dependencies. XGBoost, LightGBM, Prophet, TensorFlow, and SHAP are optional integrations; install them only if you plan to use those model families:
+
+```powershell
+python -m pip install -r requirements-optional.txt
+```
+
+TensorFlow powers the LSTM/GRU screen; permutation importance remains available without SHAP.
 
 ### 3 · Start the dashboard
 
@@ -212,7 +218,8 @@ Market-data tests use deterministic fixtures and do not call Yahoo Finance. GitH
 Stock_Market_Analysis/
 ├── app.py                  # Streamlit entry point and six dashboard tabs
 ├── config.py               # Project settings, ticker universe, model choices
-├── requirements.txt        # Python dependencies
+├── requirements.txt        # Core dashboard, ML, and test dependencies
+├── requirements-optional.txt # Optional model integrations (XGBoost, TensorFlow, etc.)
 ├── ARCHITECTURE.md         # Application architecture and component relationships
 ├── METHODOLOGY.md          # Data preparation, evaluation, and forecast methodology
 ├── LIMITATIONS.md          # Data, baseline, evaluation, and forecast caveats
@@ -297,7 +304,7 @@ The tests cover data cleaning and quality summaries, feature generation and targ
 python -m pytest -q
 ```
 
-`tests/test_data.py` replaces Yahoo Finance calls with deterministic fixtures, so the suite does not require market-data network access. Core CI runs on Python 3.10 and 3.11 without installing optional model integrations.
+`tests/test_data.py` replaces Yahoo Finance calls with deterministic fixtures, so the suite does not require market-data network access. The suite also checks the Streamlit app shell, optional-model error paths, data snapshot round-tripping, and cost-matched buy-and-hold benchmarking. Core CI runs on Python 3.10 and 3.11 without installing optional model integrations.
 
 <h2 align="center" id="data-models-and-limitations">⚑ The researcher's field notes</h2>
 
@@ -308,15 +315,15 @@ Every investigation has boundaries. Keep these notes nearby as you read the char
 - **History and interval:** the dashboard requests daily OHLCV history. The data-fetching helper accepts other intervals, but intraday analysis is not the workflow displayed by the current UI.
 - **Forecast target:** engineered targets use the cumulative close-to-close return for the selected 1-, 3-, or 5-trading-day horizon. The forecast's implied value is anchored to the historical close matching its latest feature row; the separately displayed current quote is context only.
 - **Validation:** comparison screens use an ordered train/test split; optional walk-forward validation is available for selected classical ML models. Neither guarantees future performance.
-- **Model choice:** XGBoost and LightGBM are listed in the requirements, but the ML module treats them as optional imports; availability depends on successful installation. Prophet is likewise optional.
+- **Model choice:** XGBoost, LightGBM, TensorFlow, SHAP, and Prophet are optional runtime integrations listed in `requirements-optional.txt`; the core dashboard and test suite do not require them.
 - **Forecast horizon:** choosing 3 or 5 days does not currently roll a one-step model forward for a corresponding multi-step forecast.
 - **Prediction intervals:** AI Forecast calibrates split-conformal intervals on an earlier holdout split and reports coverage on a separate later split; coverage is approximate and can degrade under regime change.
-- **Explainability:** permutation importance is always available; SHAP is optional (`pip install shap`) and is an approximation on scaled pipelines.
-- **Backtesting:** the Research hub exposes the backtest engine with transaction costs, slippage, and an optional stop-loss. A close-derived signal executes at the next observed close; the final signal and entries without a later price observation are ignored, and remaining positions are liquidated at the last available close. This close-only convention cannot represent intraday fills. It is a historical simulation, not live paper trading or a profitability guarantee.
+- **Explainability:** permutation importance is always available; SHAP is optional and is an approximation on scaled pipelines.
+- **Backtesting:** the Research hub exposes the backtest engine with transaction costs, slippage, and an optional stop-loss. A close-derived signal executes at the next observed close; the final signal and entries without a later price observation are ignored, and remaining positions are liquidated at the last available close. A cost-matched buy-and-hold benchmark uses the same fill convention. Short positions are idealized; borrow fees, locate requirements, margin calls, and liquidity constraints are not modeled.
 - **Scenario Lab:** Monte Carlo, first-passage, regime, and shock tools are descriptive models of the historical return distribution, not predictions of the future.
 - **News sentiment:** sentiment helpers referenced in older docs are no longer part of the app; forecasts are based purely on market data.
 - **Persistence:** trained classical ML models are cached in `artifacts/models/` with a fingerprint of training data, estimator settings, and runtime versions. Incompatible, stale, and legacy artifacts are ignored and retrained; this cache does not provide production model governance.
-- **Experiment registry:** runs are logged to `artifacts/experiments/experiments.jsonl`; the registry is append-only with no rotation in v1.
+- **Experiment registry:** recorded backtests include a content-addressed, compressed snapshot of the cleaned feature dataset and a checksum, plus run settings and environment versions. Snapshots can be loaded and verified with `models.registry.load_data_snapshot`; clearing the registry also removes snapshots referenced by its runs.
 - **Portfolio:** the Portfolio view uses equal-weight aggregation and yfinance fundamentals; it is not a portfolio-optimization or risk-management system.
 - **No investment guidance:** forecasts may be inaccurate, stale, or misleading. Do your own research and consult a qualified professional where appropriate.
 

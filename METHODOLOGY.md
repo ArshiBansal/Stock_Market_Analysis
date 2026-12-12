@@ -86,7 +86,7 @@ Experiments can compare simple references, classical regressors, Prophet, and se
 | Classical machine learning | `RandomForest`, `ExtraTrees`, `HistGradientBoosting`, `XGBoost`, `LightGBM`, `Prophet` | How tree-based and structural regressors fit the engineered features |
 | Deep learning | `LSTM`, `GRU` | How sequence models perform on ordered feature windows |
 
-`XGBoost`, `LightGBM`, and `Prophet` are imported optionally in the model module. If an optional library cannot be imported, a run that selects that estimator can report an error rather than produce a score.
+`XGBoost`, `LightGBM`, `Prophet`, TensorFlow, and SHAP are optional integrations listed in `requirements-optional.txt`, separate from the core `requirements.txt`. If an optional library is absent, its estimator reports an actionable error; baseline and core scikit-learn models remain available.
 
 ### Prophet
 
@@ -126,7 +126,7 @@ The model's historical-origin return is not applied to today's quote. The implie
 
 The sidebar exposes 1-, 3-, and 5-day horizon choices, but the AI Forecast implementation does not recursively generate a path or otherwise extend the model prediction across the selected number of days. Treat the shown horizon as a user selection, **not a validated multi-day forecast**.
 
-Selecting LSTM or GRU in the shared model control does not train a neural network inside the AI Forecast screen; neural-network experiments are handled in the separate Neural Networks tab. In the forecast screen, other unsupported selections fall back to XGBoost, which must be installed.
+Selecting LSTM or GRU in the shared model control does not train a neural network inside the AI Forecast screen; neural-network experiments are handled in the separate Neural Networks tab. Unsupported selections fall back to the core scikit-learn `HistGradientBoosting` model so the forecast remains available without optional integrations.
 
 ### Model persistence
 
@@ -138,14 +138,14 @@ The AI Forecast screen can persist fitted classical ML models to `artifacts/mode
 
 ## 07b · Backtesting engine
 
-The backtest engine (`models.backtest`) simulates executing a directional signal series on historical prices. A signal based on observation *t* is executed at the close of the next available observation (*t + 1*), the nearest executable point represented by the close-only input series. This prevents a strategy from acting at the same close used to calculate its features. Signals with no following price are ignored; new positions are not opened on the final observation because no later price exists to measure their performance. Existing positions are liquidated at the final available close. Stop-loss checks also use observed closes, so intraday threshold crossings and fill prices are not modeled. It supports:
+The backtest engine (`models.backtest`) simulates executing a directional signal series on historical prices. A signal based on observation *t* is executed at the close of the next available observation (*t + 1*), the nearest executable point represented by the close-only input series. This prevents a strategy from acting at the same close used to calculate its features. Signals with no following price are ignored; new positions are not opened on the final observation because no later price exists to measure their performance. Existing positions are liquidated at the final available close. Stop-loss checks also use observed closes, so intraday threshold crossings and fill prices are not modeled. The Research screen compares net strategy performance with a long-only buy-and-hold benchmark using the same delayed entry, transaction costs, slippage, and final liquidation; the benchmark does not use a strategy stop-loss.
 
 - **Position sizing:** a configurable fraction of capital is deployed per trade.
 - **Transaction costs and slippage:** basis-point costs are applied on each trade side.
 - **Stop-loss:** an optional per-trade stop-loss exits the position when the drawdown threshold is breached.
 - **Mark-to-market equity:** equity is marked to market each observation, producing an equity curve and per-period returns.
 
-Outputs include total return, trade count, win rate, Sharpe ratio, maximum drawdown, and value at risk. This is a historical simulation of signals, not live paper trading or a profitability guarantee.
+Outputs include total return, trade count, win rate, Sharpe ratio, maximum drawdown, and value at risk. Short positions are idealized: there are no borrow fees, locate requirements, margin calls, or liquidity/volume constraints. This is a historical simulation of signals, not live paper trading or a profitability guarantee.
 
 ## 07c · Portfolio view
 
@@ -174,7 +174,9 @@ Run the app from an installed project environment:
 python -m streamlit run app.py
 ```
 
-For a reproducible comparison, record the ticker, date range, data retrieval time, preprocessing choice, model, sequence settings where applicable, test fraction, and metric results. The project pins a random seed in configuration for supported model components, but package versions are expressed as minimums and no dependency lockfile is provided. Core tests run on Python 3.10 and 3.11; optional model integrations are not installed or required by that test job.
+Recorded backtests save the cleaned, feature-engineered dataset as a compressed content-addressed CSV under `artifacts/experiments/data_snapshots/`. The JSONL run record keeps its SHA-256 checksum, observed dates, preprocessing and feature settings, model parameters, random seed, project version, and installed package versions. Load a verified snapshot with `models.registry.load_data_snapshot(reference)` using the run's `run_metadata["data"]["snapshot"]` reference. This preserves the data used by the run, though it does not guarantee bit-for-bit model reproduction across different hardware or library builds.
+
+The project pins a random seed in configuration for supported model components, but package versions are expressed as minimums and no dependency lockfile is provided. Core tests run on Python 3.10 and 3.11 without installing optional integrations.
 
 ## Boundaries worth keeping in view
 
