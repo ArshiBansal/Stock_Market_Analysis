@@ -134,7 +134,7 @@ The AI Forecast screen can persist fitted classical ML models to `artifacts/mode
 
 ### Session-state caching
 
-To avoid re-fetching and re-engineering data when the user switches tabs, `data.features` exposes `get_cached_supervised_dataset()`. The fetch-clean-feature pipeline result is stored in Streamlit session state keyed by (ticker, horizon, date window), so the same supervised dataset is reused across the Time Series + ML, Performance Metrics, and AI Forecast screens within a session.
+`data.features` exposes `get_cached_supervised_dataset()` for session-state reuse keyed by ticker, horizon, and date window. AI Forecast currently builds its supervised dataset from the same freshly fetched, featured frame used for the latest model input and historical price anchor; this avoids mixing cached training rows with a separately refreshed forecast origin.
 
 ## 07b · Backtesting engine
 
