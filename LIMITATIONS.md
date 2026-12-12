@@ -58,13 +58,13 @@ The dashboard's OHLCV fetcher defaults to `auto_adjust=True`. Historical OHLC va
 
 The dashboard requests daily OHLCV history. Although the fetch helper accepts intervals, the current user interface does not provide a complete intraday research workflow. Availability and retention for minute-level data would also depend on Yahoo Finance and the chosen symbol.
 
-Quote freshness is an estimate based on whether the most recent returned observation is more than 24 hours old. This simple clock-based threshold is not an exchange calendar: weekends, holidays, regional market hours, and delayed feeds can affect what “stale” means in practice.
+Daily quote freshness uses the exchange timezone when available and a weekday-based estimate of the latest complete observation. It avoids treating a Friday close as stale over a normal weekend, but it does not know exchange holidays, exceptional closures, delayed feeds, or all market close times. The Overview shows the observation timestamp, age, retrieval time, and the heuristic; do not treat its status as a real-time feed guarantee.
 
 The Overview and AI Forecast views retrieve the latest quote independently of the selected historical date range. If you choose a past end date, the displayed current quote can be newer than the observations used to train the model. In AI Forecast, the historical anchor close and timestamp are shown separately; the estimated return is applied only to that matching historical close, not the current quote.
 
 ### Cleaning cannot recover missing history
 
-The common model screens use limited forward filling for missing OHLCV values. A carried-forward value is not a replacement for the true missing observation. Feature engineering removes early rows without enough rolling history. It preserves the latest row's features for inference, while supervised evaluation excludes rows without enough future observations for the selected horizon. The effective sample can therefore be smaller than the selected date range suggests.
+The common model screens use limited forward filling for missing OHLCV values; the fetch pipeline records the selected method and raw missingness summary with run provenance. A carried-forward value is not a replacement for the true missing observation. Feature engineering removes early rows without enough rolling history. It preserves the latest row's features for inference, while supervised evaluation excludes rows without enough future observations for the selected horizon. The effective sample can therefore be smaller than the selected date range suggests.
 
 <h2 align="center" id="2--the-limits-of-the-model-room">02 · The limits of the model room</h2>
 
@@ -92,7 +92,7 @@ The AI Forecast screen calibrates split-conformal prediction intervals on an ear
 
 ### Backtest and signal caveats
 
-The Research hub exposes the backtest engine with transaction costs, slippage, position sizing, and an optional stop-loss. A signal calculated from a close is executed at the next observed close; same-close execution is not modeled. The final signal and any entry for which no later price observation remains are ignored. Existing positions are liquidated at the final available close. Stop-loss checks also use closes and cannot model intraday threshold crossings. The displayed buy-and-hold benchmark uses the same delayed entry and costs but no stop-loss. Short trades do not model borrow fees, locate requirements, margin calls, volume, or liquidity. This remains a historical simulation, not live paper trading or a profitability guarantee.
+The Research hub refits a selected model across expanding chronological folds with a horizon-sized label gap. A signal calculated from a close is executed at the next observed close; same-close execution is not modeled. Each fold starts flat, and the final signal without a later observation is ignored. The cost-matched buy-and-hold benchmark uses the same delayed entry and costs but no stop-loss. Nearby signal thresholds and 1×/2×/3× cost-and-slippage scenarios expose sensitivity, but do not cover every plausible execution condition. Fold return ranges are descriptive, not confidence intervals; chronological folds are not independent. Stop-loss checks use closes and cannot model intraday threshold crossings. Short trades omit borrow fees, locate requirements, margin calls, volume, and liquidity. This remains a historical simulation, not live paper trading or a profitability guarantee.
 
 ### Scenario Lab is descriptive, not predictive
 
@@ -114,7 +114,7 @@ The model settings are experiment defaults, not a hyperparameter search. Scores 
 
 The standard comparison uses a chronological holdout (80% training and 20% test by default; the Performance Metrics screen allows 10%–40% test size). This prevents random shuffling across time, but a single historical period is not an independent guarantee of future performance. Repeatedly choosing a model after inspecting holdout results can also make that holdout less informative.
 
-Optional walk-forward evaluation uses expanding chronological folds for supported classical machine-learning models. It is an additional historical check, not a live paper-trading study, prospective test, or assurance that market regimes will remain stable.
+Model-score and strategy walk-forward evaluation use expanding chronological folds with a horizon-sized gap. Strategy folds report benchmark-relative results and sensitivity to a small local threshold/cost grid. Per-fold return ranges show observed variation only; they are not statistical confidence intervals, a live paper-trading study, prospective evidence, or assurance that market regimes will remain stable.
 
 The LSTM/GRU screen fits a standard scaler to training features and reserves a validation tail of its training sequences. Test sequences are built within the test partition, so the first `sequence length` observations supply context rather than scored predictions. Metrics can therefore cover fewer observations than the raw holdout.
 
@@ -129,7 +129,7 @@ The LSTM/GRU screen fits a standard scaler to training features and reserves a v
 | **Maximum drawdown** | Largest peak-to-trough decline in cumulative equity | The path of losses or recovery time |
 | **Value at Risk** | Historical percentile loss at the configured confidence level | Tail risk beyond the percentile or expected shortfall |
 
-Directional accuracy ignores zero actual returns. The dashboard does not calculate calibrated uncertainty beyond the approximate conformal band, or economic value after execution costs. A chart or score is **not a confidence estimate**.
+Directional accuracy ignores zero actual returns. Outside the approximate conformal forecast band, the dashboard does not calculate statistically calibrated uncertainty. A fold range is not a confidence estimate, and a chart or score is **not a guarantee**.
 
 <h2 align="center" id="4--what-the-forecast-screen-does-not-forecast">04 · What the forecast screen does not forecast</h2>
 
@@ -167,8 +167,8 @@ The app is a local educational dashboard, not a hardened portfolio or financial-
 - **Internet required:** quotes and history are fetched at runtime; there is no offline market-data snapshot bundled with the application.
 - **Optional integrations:** install `requirements-optional.txt` only when using XGBoost, LightGBM, Prophet, TensorFlow, or SHAP. The base app and tests do not require those packages.
 - **Performance varies:** training time and memory use depend on the machine, data span, and model, especially for neural networks, SHAP, and hyperparameter tuning.
-- **Experiment registry is lightweight:** runs are appended to `artifacts/experiments/experiments.jsonl`; there is no rotation or database. Clear old records periodically.
-- **Snapshot scope:** recorded backtests retain the cleaned, feature-engineered dataset used by the run, with a SHA-256 checksum; `models.registry.load_data_snapshot()` validates the checksum before loading. This is not a raw Yahoo Finance response, and it does not make model execution identical across different hardware or library builds.
+- **Experiment registry is lightweight:** runs are appended to `artifacts/experiments/experiments.jsonl`; there is no rotation or database. Clear old records periodically. Research offers a JSON report download for each completed walk-forward run.
+- **Snapshot scope:** recorded backtests retain the cleaned, feature-engineered dataset used by the run, with a SHA-256 checksum, source retrieval metadata, adjustment policy, and raw quality summary; `models.registry.load_data_snapshot()` validates the checksum before loading. This is not a raw Yahoo Finance response, and it does not make model execution identical across different hardware or library builds.
 
 <h2 align="center" id="a-careful-way-to-use-the-dashboard">A careful way to use the dashboard</h2>
 

@@ -24,6 +24,8 @@ OHLCV means **open, high, low, close, and volume**. Observations are requested a
 
 The configured ticker universe contains selected listings in the United States, United Kingdom, Europe, and Australia. It is a sample universe rather than an exhaustive market index.
 
+The fetch layer stores the provider, adapter, retrieval timestamp, interval, adjustment flag, and requested date window with each OHLCV frame. The Overview exposes this provenance with the selected missing-value policy; recorded walk-forward experiments also retain a raw quality summary and the processed-data fingerprint.
+
 ## 02 · Inspect and prepare the record
 
 Before creating model inputs, the data utilities:
@@ -68,7 +70,7 @@ The feature selector excludes raw OHLCV columns, ticker and region metadata, and
 
 For the standard comparison, the dataset is split **without shuffling**: the first 80% of observations form the training set and the final 20% form the holdout. A gap equal to the selected forecast horizon separates the partitions, preventing training labels from overlapping the test period. The Performance Metrics screen allows a test fraction between 10% and 40%.
 
-For optional walk-forward evaluation, the project uses scikit-learn `TimeSeriesSplit` with five splits by default and the same horizon-sized gap. Each fold fits on an earlier time segment and scores a later segment; the results are summarized across folds.
+The Research backtest uses scikit-learn `TimeSeriesSplit` with five expanding folds by default and the same horizon-sized gap. It refits the chosen model on each training window, then evaluates only the later fold. Feature rows, labels, and prices must have identical chronological indexes. Model tuning is not run inside this evaluator; do not select a model or threshold by repeatedly inspecting the same reported folds and then treat them as untouched test data.
 
 ### Neural-network sequence preparation
 
@@ -87,6 +89,8 @@ Experiments can compare simple references, classical regressors, Prophet, and se
 | Deep learning | `LSTM`, `GRU` | How sequence models perform on ordered feature windows |
 
 `XGBoost`, `LightGBM`, `Prophet`, TensorFlow, and SHAP are optional integrations listed in `requirements-optional.txt`, separate from the core `requirements.txt`. If an optional library is absent, its estimator reports an actionable error; baseline and core scikit-learn models remain available.
+
+When a learned model is selected for a tabular comparison, both `NaiveLastClose` and `NaiveLastReturn` are automatically included, even if they were not manually selected. This keeps simple references visible beside each model score.
 
 ### Prophet
 
@@ -136,16 +140,20 @@ The AI Forecast screen can persist fitted classical ML models to `artifacts/mode
 
 `data.features` exposes `get_cached_supervised_dataset()` for session-state reuse keyed by ticker, horizon, and date window. AI Forecast currently builds its supervised dataset from the same freshly fetched, featured frame used for the latest model input and historical price anchor; this avoids mixing cached training rows with a separately refreshed forecast origin.
 
-## 07b · Backtesting engine
+## 07b · Walk-forward strategy evaluation
 
-The backtest engine (`models.backtest`) simulates executing a directional signal series on historical prices. A signal based on observation *t* is executed at the close of the next available observation (*t + 1*), the nearest executable point represented by the close-only input series. This prevents a strategy from acting at the same close used to calculate its features. Signals with no following price are ignored; new positions are not opened on the final observation because no later price exists to measure their performance. Existing positions are liquidated at the final available close. Stop-loss checks also use observed closes, so intraday threshold crossings and fill prices are not modeled. The Research screen compares net strategy performance with a long-only buy-and-hold benchmark using the same delayed entry, transaction costs, slippage, and final liquidation; the benchmark does not use a strategy stop-loss.
+The Research backtest (`models.strategy_validation`) refits the selected baseline or classical ML model for each expanding training window and evaluates predictions only in the following fold. A gap equal to the selected prediction horizon separates training and evaluation labels. Each fold starts flat; positions are not carried between folds, and the final signal in each fold cannot execute without a later fold observation.
+
+A signal based on observation *t* is executed at the close of the next available observation (*t + 1*), the nearest executable point represented by the close-only input series. This prevents a strategy from acting at the same close used to calculate its features. The evaluator reports the strategy next to a cost-matched, long-only buy-and-hold benchmark. It tests the selected threshold alongside nearby thresholds and scales both transaction cost and slippage assumptions by 1×, 2×, and 3× while reusing each fold's predictions. These are sensitivity scenarios, not independently tuned strategies.
+
+The screen reports mean fold returns, benchmark-relative excess, worst fold drawdown, and the observed return range across folds. The range is descriptive variation, **not** a statistical confidence interval; folds are chronological and not independent. There is no single continuous portfolio equity curve across folds because each fold is evaluated as a separate experiment. Stop-loss checks use closes, so intraday threshold crossings and fill prices are not modeled.
 
 - **Position sizing:** a configurable fraction of capital is deployed per trade.
 - **Transaction costs and slippage:** basis-point costs are applied on each trade side.
 - **Stop-loss:** an optional per-trade stop-loss exits the position when the drawdown threshold is breached.
 - **Mark-to-market equity:** equity is marked to market each observation, producing an equity curve and per-period returns.
 
-Outputs include total return, trade count, win rate, Sharpe ratio, maximum drawdown, and value at risk. Short positions are idealized: there are no borrow fees, locate requirements, margin calls, or liquidity/volume constraints. This is a historical simulation of signals, not live paper trading or a profitability guarantee.
+Per-fold results include total return, trade count, win rate, Sharpe ratio, maximum drawdown, and value at risk. The Research summary emphasizes mean fold return, benchmark return, excess, worst fold drawdown, and return range. Short positions are idealized: there are no borrow fees, locate requirements, margin calls, or liquidity/volume constraints. This is a historical simulation of signals, not live paper trading or a profitability guarantee.
 
 ## 07c · Portfolio view
 
@@ -174,9 +182,9 @@ Run the app from an installed project environment:
 python -m streamlit run app.py
 ```
 
-Recorded backtests save the cleaned, feature-engineered dataset as a compressed content-addressed CSV under `artifacts/experiments/data_snapshots/`. The JSONL run record keeps its SHA-256 checksum, observed dates, preprocessing and feature settings, model parameters, random seed, project version, and installed package versions. Load a verified snapshot with `models.registry.load_data_snapshot(reference)` using the run's `run_metadata["data"]["snapshot"]` reference. This preserves the data used by the run, though it does not guarantee bit-for-bit model reproduction across different hardware or library builds.
+Recorded backtests save the cleaned, feature-engineered dataset as a compressed content-addressed CSV under `artifacts/experiments/data_snapshots/`. The JSONL run record keeps a SHA-256 fingerprint of the canonical CSV bytes, a separate checksum for the compressed snapshot, Yahoo Finance retrieval/source metadata, adjustment policy, raw quality summary, preprocessing policy, fold results, settings, random seed, project version, and installed package versions. Download a JSON report from the Research screen for a portable summary of run settings, benchmark results, fold outcomes, sensitivity results, and dataset fingerprint. Load a retained snapshot with `models.registry.load_data_snapshot(reference)` using the run's `run_metadata["data"]["snapshot"]` reference. This preserves the processed dataset, not the original provider response, and does not guarantee bit-for-bit model reproduction across different hardware or library builds.
 
-The project pins a random seed in configuration for supported model components, but package versions are expressed as minimums and no dependency lockfile is provided. Core tests run on Python 3.10 and 3.11 without installing optional integrations.
+The project pins a random seed in configuration for supported model components, but package versions are expressed as minimums and no dependency lockfile is provided. Core CI installs `requirements.txt`, compiles modules with the Python standard library, and runs tests on Python 3.10–3.13 without optional integrations.
 
 ## Boundaries worth keeping in view
 

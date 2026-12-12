@@ -54,6 +54,7 @@ flowchart TD
         Explain["Permutation / SHAP explainability"]
         Tuning["Randomized search over time-series folds"]
         Registry["JSONL experiment registry"]
+        StrategyValidation["Walk-forward strategy evaluation"]
         Scenario["Monte Carlo, first-passage, regimes, shock"]
         Backtest["Backtesting engine"]
         Persistence["Model persistence (joblib)"]
@@ -87,14 +88,20 @@ flowchart TD
     Sequences -->|"predictions"| Training
     Training -->|"scores and predictions"| Tabs
     Training -->|"interval calibration"| Uncertainty
-    Training -->|"directional signals"| Signals
+    Features -->|"features, targets, close series"| StrategyValidation
+    StrategyValidation -->|"fits expanding-window models"| Baselines
+    StrategyValidation -->|"fits expanding-window models"| Classical
+    Baselines -->|"fold predictions"| StrategyValidation
+    Classical -->|"fold predictions"| StrategyValidation
+    StrategyValidation -->|"predictions and threshold"| Signals
+    Signals -->|"directional signals"| Backtest
+    Backtest -->|"fold metrics"| StrategyValidation
     Training -->|"feature importance"| Explain
     Training -->|"best hyperparameters"| Tuning
     Tuning -->|"run records"| Registry
-    Backtest -->|"run records"| Registry
-    Tabs -->|"signals and prices"| Backtest
+    StrategyValidation -->|"fold metrics and sensitivity"| Tabs
+    StrategyValidation -->|"run records and data fingerprint"| Registry
     Tabs -->|"historical returns"| Scenario
-    Backtest -->|"equity curve and risk metrics"| Tabs
     Scenario -->|"fan chart, probabilities, regimes"| Tabs
 ```
 
@@ -225,17 +232,18 @@ flowchart LR
 | `ui.models_evaluation` | Presentation | Dashboard view | Candlestick, feature preview, classical ML comparison, neural-network training, and walk-forward evaluation via a segmented sub-nav |
 | `ui.ai_forecast` | Presentation | Dashboard view | Generates a selected-horizon estimate with split-conformal prediction intervals and shows holdout performance |
 | `ui.portfolio` | Presentation | Dashboard view | Multi-ticker correlation, normalized performance, risk summary, and fundamentals |
-| `ui.research` | Presentation | Dashboard view | Explainability, hyperparameter tuning, backtesting, and the experiment registry via a segmented sub-nav |
+| `ui.research` | Presentation | Dashboard view | Explainability, hyperparameter tuning, walk-forward backtesting, sensitivity analysis, JSON reports, and experiment registry |
 | `ui.scenario` | Presentation | Dashboard view | Monte Carlo, first-passage probability, volatility regimes, and shock what-if via a segmented sub-nav |
-| `data.fetch` | Analysis | Data integration module | Retrieves quotes, daily OHLCV data, fundamentals, and records ticker fetch failures |
+| `data.fetch` | Analysis | Data integration module | Retrieves quotes and daily OHLCV data, records retrieval/source provenance and ticker failures, and estimates weekday freshness |
 | `data.preprocess` | Analysis | Data preparation module | Sorts and cleans price observations, handles missing values, and reports quality |
 | `data.features` | Analysis | Feature engineering module | Builds technical and lagged features, shifted supervised targets, and session-state cache |
 | `models.train_eval` | Analysis | Training and evaluation module | Performs chronological splits, model comparisons, metrics, and walk-forward validation |
+| `models.strategy_validation` | Analysis | Strategy evaluation module | Refits models on expanding windows and evaluates cost-matched benchmark, threshold, and cost-sensitivity scenarios |
 | `models.uncertainty` | Analysis | Uncertainty module | Split-conformal prediction intervals, empirical coverage, and interval helpers |
 | `models.signals` | Analysis | Signal module | Converts return predictions into directional trading signals (incl. non-overlapping stride mode) |
 | `models.explainability` | Analysis | Explainability module | Permutation importance (always) and optional SHAP, with global and local explanations |
 | `models.tuning` | Analysis | Tuning module | Randomized search over hyperparameters with time-series CV folds |
-| `models.registry` | Analysis | Registry module | Append-only JSONL experiment registry (log, load, clear, summarize) |
+| `models.registry` | Analysis | Registry module | Append-only JSONL experiment registry, deterministic dataset fingerprints, verified snapshots, and JSON report serialization |
 | `models.scenario` | Analysis | Scenario module | Monte Carlo paths, first-passage probability, volatility regimes, and shock impact |
 | `models.backtest` | Analysis | Backtesting engine | Simulates signals with transaction costs, slippage, position sizing, and stop-loss |
 | `models.persistence` | Analysis | Model persistence | Saves and loads fitted models via joblib into `artifacts/models/` |

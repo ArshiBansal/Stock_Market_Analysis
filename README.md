@@ -78,7 +78,7 @@ The sidebar is your field notebook: choose a region, pick a ticker, set a date r
 | **02 · Models & Evaluation** | Candlestick, feature preview, model comparison, neural-network training curves, and walk-forward evaluation — with a segmented sub-nav: **Classical ML · Neural Networks · Evaluation** | Naive baselines, Random Forest, Extra Trees, HistGradientBoosting, XGBoost, LightGBM, Prophet; LSTM or GRU |
 | **03 · AI Forecast** | Evaluation metrics from a later holdout split, a separately calibrated prediction interval, and an illustrative horizon return and price | Selected baseline or classical ML model; persisted via `artifacts/models/` |
 | **04 · Portfolio** | Multi-ticker correlation matrix, normalized equal-weight performance, risk summary, and fundamentals | Correlation, Sharpe ratio, max drawdown, VaR, yfinance fundamentals |
-| **05 · Research** | **Explainability** (permutation / SHAP), **Hyperparameter Tuning**, **Backtest** (signals, costs, stop-loss), and an **Experiments** registry | Model-agnostic explainability; `RandomizedSearchCV`; backtest engine; JSONL registry |
+| **05 · Research** | **Explainability**, **Hyperparameter Tuning**, expanding-window **Walk-Forward Backtest** with benchmark and cost/threshold sensitivity, and an **Experiments** registry with JSON report downloads | Model-agnostic explainability; `RandomizedSearchCV`; backtest engine; JSONL registry |
 | **06 · Scenario Lab** | **Monte Carlo** fan chart, **Target / Stop** first-passage probability, **Volatility Regime** map, and interactive **Shock What-if** | Model-free simulations from historical returns |
 
 <p>
@@ -138,7 +138,7 @@ flowchart LR
 | **The tree models** | `RandomForest`, `ExtraTrees`, `HistGradientBoosting`, `XGBoost`, `LightGBM`, `Prophet` | Several ways of learning patterns from engineered features |
 | **The sequence models** | `LSTM`, `GRU` | Neural-network experiments that read ordered sequences |
 
-The scorecard reports mean absolute error (**MAE**), root mean squared error (**RMSE**), and **directional accuracy** (how often the predicted direction matches a non-zero actual return). The Portfolio screen adds **Sharpe ratio, maximum drawdown, and value-at-risk** for an equal-weight multi-ticker view. One score is never the whole story.
+The scorecard reports mean absolute error (**MAE**), root mean squared error (**RMSE**), and **directional accuracy** (how often the predicted direction matches a non-zero actual return). Selecting a learned model automatically adds both simple return baselines to the comparison. The Portfolio screen adds **Sharpe ratio, maximum drawdown, and value-at-risk** for an equal-weight multi-ticker view. One score is never the whole story.
 
 ### 🧭 What the model gets to see
 
@@ -212,6 +212,8 @@ python -m pytest -q
 
 Market-data tests use deterministic fixtures and do not call Yahoo Finance. GitHub Actions runs the test suite on pushes and pull requests.
 
+The CI job installs only the declared core requirements, compiles the project modules with Python's built-in `compileall`, and runs the test suite on Python 3.10–3.13. No optional model integrations or new lint/type-checking dependencies are required.
+
 <h2 align="center" id="project-map">⌘ Find your way around the project</h2>
 
 ```text
@@ -238,6 +240,7 @@ Stock_Market_Analysis/
 │   ├── dl_models.py        # LSTM / GRU sequence models
 │   ├── train_eval.py       # Splitting, training, metrics, validation
 │   ├── backtest.py         # Backtesting engine (costs, slippage, stop-loss)
+│   ├── strategy_validation.py # Expanding-window strategy backtests and sensitivity
 │   ├── uncertainty.py      # Split-conformal prediction intervals
 │   ├── signals.py          # Prediction → directional signal conversion
 │   ├── explainability.py   # Permutation importance + optional SHAP
@@ -298,13 +301,13 @@ Stock_Market_Analysis/
 
 <h2 align="center" id="tests">✓ Check the experiments</h2>
 
-The tests cover data cleaning and quality summaries, feature generation and target shifting, evaluation metrics, next-observation backtest execution, historical forecast anchoring, and model-cache invalidation.
+The tests cover data cleaning and provenance, feature generation and a future-data perturbation leakage check, date-aligned chronological splits, walk-forward strategy folds, cost and threshold sensitivity, next-observation execution, historical forecast anchoring, report serialization, and model-cache invalidation.
 
 ```powershell
 python -m pytest -q
 ```
 
-`tests/test_data.py` replaces Yahoo Finance calls with deterministic fixtures, so the suite does not require market-data network access. The suite also checks the Streamlit app shell, optional-model error paths, data snapshot round-tripping, and cost-matched buy-and-hold benchmarking. Core CI runs on Python 3.10 and 3.11 without installing optional model integrations.
+`tests/test_data.py` replaces Yahoo Finance calls with deterministic fixtures, so the suite does not require market-data network access. The suite also checks the Streamlit app shell, optional-model error paths, data snapshot round-tripping, and cost-matched buy-and-hold benchmarking. Walk-forward fold ranges are descriptive across observed periods, not statistical confidence intervals.
 
 <h2 align="center" id="data-models-and-limitations">⚑ The researcher's field notes</h2>
 
@@ -314,16 +317,16 @@ Every investigation has boundaries. Keep these notes nearby as you read the char
 - **Ticker coverage:** the configured universe includes selected listings in the United States, United Kingdom, Europe, and Australia. It is not a complete exchange listing.
 - **History and interval:** the dashboard requests daily OHLCV history. The data-fetching helper accepts other intervals, but intraday analysis is not the workflow displayed by the current UI.
 - **Forecast target:** engineered targets use the cumulative close-to-close return for the selected 1-, 3-, or 5-trading-day horizon. The forecast's implied value is anchored to the historical close matching its latest feature row; the separately displayed current quote is context only.
-- **Validation:** comparison screens use an ordered train/test split; optional walk-forward validation is available for selected classical ML models. Neither guarantees future performance.
+- **Validation:** comparison screens use an ordered train/test split; strategy research now refits over expanding walk-forward folds and reports benchmark-relative performance and cost/threshold sensitivity. Neither guarantees future performance.
 - **Model choice:** XGBoost, LightGBM, TensorFlow, SHAP, and Prophet are optional runtime integrations listed in `requirements-optional.txt`; the core dashboard and test suite do not require them.
 - **Forecast horizon:** choosing 3 or 5 days does not currently roll a one-step model forward for a corresponding multi-step forecast.
 - **Prediction intervals:** AI Forecast calibrates split-conformal intervals on an earlier holdout split and reports coverage on a separate later split; coverage is approximate and can degrade under regime change.
 - **Explainability:** permutation importance is always available; SHAP is optional and is an approximation on scaled pipelines.
-- **Backtesting:** the Research hub exposes the backtest engine with transaction costs, slippage, and an optional stop-loss. A close-derived signal executes at the next observed close; the final signal and entries without a later price observation are ignored, and remaining positions are liquidated at the last available close. A cost-matched buy-and-hold benchmark uses the same fill convention. Short positions are idealized; borrow fees, locate requirements, margin calls, and liquidity constraints are not modeled.
+- **Backtesting:** the Research hub evaluates expanding walk-forward folds with transaction costs, slippage, and an optional stop-loss. Each signal executes at the next observed close; each fold starts flat and ignores final signals without a later observation. Results include cost-matched buy-and-hold, threshold/cost sensitivity, per-fold returns, and drawdowns. Short positions remain idealized; borrow fees, locate requirements, margin calls, and liquidity constraints are not modeled.
 - **Scenario Lab:** Monte Carlo, first-passage, regime, and shock tools are descriptive models of the historical return distribution, not predictions of the future.
 - **News sentiment:** sentiment helpers referenced in older docs are no longer part of the app; forecasts are based purely on market data.
 - **Persistence:** trained classical ML models are cached in `artifacts/models/` with a fingerprint of training data, estimator settings, and runtime versions. Incompatible, stale, and legacy artifacts are ignored and retrained; this cache does not provide production model governance.
-- **Experiment registry:** recorded backtests include a content-addressed, compressed snapshot of the cleaned feature dataset and a checksum, plus run settings and environment versions. Snapshots can be loaded and verified with `models.registry.load_data_snapshot`; clearing the registry also removes snapshots referenced by its runs.
+- **Experiment registry:** recorded walk-forward backtests include a content-addressed, compressed snapshot of the cleaned feature dataset, its fingerprint, source/preprocessing provenance, fold results, and environment versions. Download a JSON run report from Research; snapshots can be loaded and verified with `models.registry.load_data_snapshot`.
 - **Portfolio:** the Portfolio view uses equal-weight aggregation and yfinance fundamentals; it is not a portfolio-optimization or risk-management system.
 - **No investment guidance:** forecasts may be inaccurate, stale, or misleading. Do your own research and consult a qualified professional where appropriate.
 

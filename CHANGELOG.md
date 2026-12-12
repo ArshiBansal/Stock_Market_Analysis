@@ -41,6 +41,20 @@
 | Scenarios | None | **Scenario Lab** — Monte Carlo fan chart, first-passage target/stop probability, volatility-regime map, and interactive shock what-if |
 | Dependencies | — | Adds optional `shap` for explainability |
 
+<h3 align="center" id="v5-release-notes">v5 — Walk-forward strategy research and run provenance</h3>
+
+| Area | Current upgrade |
+|---|---|
+| Strategy evaluation | Expanding, horizon-purged out-of-sample folds with a cost-matched buy-and-hold benchmark |
+| Sensitivity | Nearby signal thresholds and 1×/2×/3× transaction-cost and slippage scenarios |
+| Results | Per-fold returns/drawdowns and descriptive fold ranges; no claim that ranges are confidence intervals |
+| Model comparisons | Learned estimators are shown alongside both simple return baselines |
+| Data trail | Provider, retrieval time, adjustment policy, missing-data policy, raw quality summary, and deterministic processed-dataset fingerprint |
+| Run reports | Downloadable JSON report with settings, benchmark, fold outcomes, sensitivity results, and fingerprint |
+| Maintenance | Core requirements, standard-library compilation, and test coverage on Python 3.10–3.13 without optional model packages |
+
+> **Version note:** v5 describes the current feature set in this changelog; it is not a published Git release tag.
+
 <details>
 <summary><strong>Choose a chapter</strong></summary>
 
