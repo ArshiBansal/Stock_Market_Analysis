@@ -69,3 +69,61 @@ def test_log_adds_reproducibility_metadata_and_preserves_custom_metadata(tmp_reg
     assert metadata["random_seed"] == registry.RANDOM_SEED
     assert metadata["data"] == {"provider": "fixture"}
     assert {"python", "numpy", "pandas", "scikit-learn", "yfinance"} <= set(metadata["environment"])
+
+
+def test_data_snapshot_roundtrip_is_content_addressed_and_replayable(tmp_registry):
+    dates = pd.date_range("2025-01-01", periods=3, freq="B", name="Date")
+    frame = pd.DataFrame(
+        {
+            "Close": [101.25, 102.5, 100.125],
+            "Volume": [1000, 1200, 900],
+            "Ticker": ["AAPL", "AAPL", "AAPL"],
+            "Target": [0.01, -0.02, float("nan")],
+        },
+        index=dates,
+    )
+
+    reference = registry.save_data_snapshot(frame)
+    duplicate_reference = registry.save_data_snapshot(frame)
+
+    pd.testing.assert_frame_equal(
+        registry.load_data_snapshot(reference), frame, check_freq=False
+    )
+    assert reference["sha256"] == duplicate_reference["sha256"]
+    assert reference["path"] == duplicate_reference["path"]
+
+
+def test_data_snapshot_checksum_and_reference_are_validated(tmp_registry):
+    frame = pd.DataFrame(
+        {"Close": [10.0, 11.0]},
+        index=pd.date_range("2025-01-01", periods=2, name="Date"),
+    )
+    reference = registry.save_data_snapshot(frame)
+    path = tmp_registry / reference["path"]
+    path.write_bytes(path.read_bytes() + b"corruption")
+
+    with pytest.raises(ValueError, match="checksum"):
+        registry.load_data_snapshot(reference)
+
+    with pytest.raises(ValueError, match="invalid data snapshot reference"):
+        registry.load_data_snapshot(
+            {"path": "../experiments.jsonl", "sha256": reference["sha256"]}
+        )
+    with pytest.raises(ValueError, match="schema metadata"):
+        registry.load_data_snapshot({**reference, "rows": -1})
+
+
+def test_clear_experiments_removes_snapshots_referenced_by_runs(tmp_registry):
+    frame = pd.DataFrame(
+        {"Close": [10.0, 11.0]},
+        index=pd.date_range("2025-01-01", periods=2, name="Date"),
+    )
+    reference = registry.save_data_snapshot(frame)
+    snapshot_path = tmp_registry / reference["path"]
+    registry.log_experiment({
+        "run_metadata": {"data": {"snapshot": reference}},
+    })
+
+    assert snapshot_path.exists()
+    assert registry.clear_experiments() == 1
+    assert not snapshot_path.exists()

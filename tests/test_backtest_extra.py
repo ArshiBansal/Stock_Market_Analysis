@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from models.backtest import run_backtest, BacktestConfig
+from models.backtest import run_backtest, run_buy_and_hold, BacktestConfig
 from models.signals import signals_from_predictions
 
 
@@ -107,6 +107,21 @@ def test_backtest_closing_position_accounts_for_both_sides_costs():
     )
 
     assert result.final_value == pytest.approx(9_980)
+
+
+def test_buy_and_hold_uses_same_execution_and_costs_without_strategy_stop_loss():
+    prices = pd.Series([100, 100, 80, 100])
+    config = BacktestConfig(
+        transaction_cost_bps=0,
+        slippage_bps=0,
+        stop_loss=-0.05,
+    )
+
+    result = run_buy_and_hold(prices, config)
+
+    assert result.final_value == pytest.approx(10_000)
+    assert result.trades == 1
+    assert result.config.stop_loss is None
 
 
 @pytest.mark.parametrize(
