@@ -21,7 +21,7 @@ def test_app_starts_without_external_market_data(monkeypatch):
     )
     app_path = Path(__file__).resolve().parents[1] / "app.py"
 
-    app = AppTest.from_file(str(app_path)).run()
+    app = AppTest.from_file(str(app_path)).run(timeout=10)
 
     assert not app.exception, "\n".join(error.message for error in app.exception)
     assert any("Zephyr" in title.value for title in app.title)

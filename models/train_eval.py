@@ -5,6 +5,8 @@ Chronological splitting, metrics, model comparison and walk-forward validation.
 
 from __future__ import annotations
 
+import math
+from numbers import Real
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -48,8 +50,23 @@ def chronological_split(
     """
     Chronological train/test split with an optional gap between partitions.
     """
+    if isinstance(test_size, bool) or not isinstance(test_size, Real) or not math.isfinite(test_size):
+        raise ValueError("test_size must be a finite fraction between zero and one")
+    if not 0 < test_size < 1:
+        raise ValueError("test_size must be a fraction between zero and one")
     if isinstance(gap, bool) or not isinstance(gap, int) or gap < 0:
         raise ValueError("gap must be a non-negative integer")
+    if len(X) != len(y):
+        raise ValueError("X and y must contain the same number of observations")
+    X_is_pandas = isinstance(X, (pd.DataFrame, pd.Series))
+    y_is_pandas = isinstance(y, (pd.DataFrame, pd.Series))
+    if X_is_pandas != y_is_pandas:
+        raise ValueError("X and y must both be pandas objects or both be array-like")
+    if isinstance(X, (pd.DataFrame, pd.Series)) and isinstance(y, (pd.DataFrame, pd.Series)):
+        if not X.index.equals(y.index):
+            raise ValueError("X and y must have identical indexes")
+        if not X.index.is_monotonic_increasing or X.index.has_duplicates:
+            raise ValueError("X and y indexes must be unique and chronological")
 
     n = len(X)
     split_idx = int(n * (1 - test_size))

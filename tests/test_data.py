@@ -97,6 +97,26 @@ def test_fetch_ohlcv_single_ticker(mock_yfinance):
         for col in ["Open", "High", "Low", "Close", "Volume"]:
             assert col in df.columns
         assert isinstance(df.index, pd.DatetimeIndex)
+        provenance = df.attrs["data_provenance"]
+        assert provenance["provider"] == "Yahoo Finance"
+        assert provenance["interval"] == "1d"
+        assert provenance["auto_adjust"] is True
+        assert provenance["retrieved_at"]
+
+
+def test_daily_freshness_uses_exchange_weekdays_and_timezone():
+    from datetime import datetime, timezone
+
+    friday = pd.Timestamp("2026-12-11 00:00", tz="America/New_York")
+    sunday = datetime(2026, 12, 13, 16, tzinfo=timezone.utc)
+    after_close = datetime(2026, 12, 15, 2, tzinfo=timezone.utc)
+
+    assert not fetch_module._daily_observation_is_stale(
+        friday, sunday, "America/New_York"
+    )
+    assert fetch_module._daily_observation_is_stale(
+        friday, after_close, "America/New_York"
+    )
 
 
 def test_fetch_latest_quote(mock_yfinance):

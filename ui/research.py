@@ -5,6 +5,7 @@ Explainability, hyperparameter tuning, backtesting, and the experiment registry.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any, Dict
 
 import pandas as pd
@@ -15,16 +16,17 @@ import streamlit as st
 from data.features import create_supervised_dataset, load_featured_prices
 from models.train_eval import chronological_split
 from models.ml_models import ML_MODEL_MAP
-from models.baselines import NaiveLastClose, NaiveLastReturn
 from models.explainability import explain, local_contributions, _has_shap
 from models.tuning import tune_model
-from models.signals import signals_from_predictions, signals_from_predictions_strided
-from models.backtest import run_backtest, run_buy_and_hold, BacktestConfig
+from models.backtest import BacktestConfig
+from models.strategy_validation import threshold_scenarios, walk_forward_backtest
 from models.registry import (
     log_experiment,
     load_experiments,
     clear_experiments,
+    dataframe_fingerprint,
     save_data_snapshot,
+    serialize_experiment_report,
     summarize_experiments,
 )
 from ui._common import render_segmented
@@ -39,9 +41,6 @@ from config import (
     DEFAULT_SIGNAL_THRESHOLD,
     BASELINE_MODELS,
     DEFAULT_ML_MODEL,
-    MA_WINDOWS,
-    VOLATILITY_WINDOW,
-    MOMENTUM_WINDOW,
     DISCLAIMER,
 )
 
@@ -247,8 +246,8 @@ def _render_backtest(ticker: str, start_date, end_date, horizon: int) -> None:
         return
 
     st.caption(
-        "Turn model return predictions into directional signals and simulate a "
-        "trade with costs, slippage, and an optional stop-loss."
+        "Evaluate predicted signals over expanding chronological folds. Each fold "
+        "is kept separate, and local threshold/cost scenarios reuse that fold's predictions."
     )
 
     c1, c2 = st.columns(2)
@@ -269,7 +268,7 @@ def _render_backtest(ticker: str, start_date, end_date, horizon: int) -> None:
             help="Predictions above +threshold -> long, below -threshold -> short, else flat",
         )
 
-    c3, c4 = st.columns(2)
+    c3, c4, c5 = st.columns(3)
     with c3:
         stride_mode = st.checkbox(
             "Non-overlapping signals (stride = horizon)",
@@ -277,6 +276,8 @@ def _render_backtest(ticker: str, start_date, end_date, horizon: int) -> None:
             help="Uses every horizon-th forecast and holds its signal for the full horizon.",
         )
     with c4:
+        n_splits = st.slider("Walk-forward folds", min_value=3, max_value=8, value=5)
+    with c5:
         initial_capital = st.number_input(
             "Initial capital",
             min_value=1000.0,
@@ -309,39 +310,18 @@ def _render_backtest(ticker: str, start_date, end_date, horizon: int) -> None:
         )
     stop_loss = -(stop_loss_pct / 100.0) if stop_loss_pct > 0 else None
 
-    if not st.button("Run Backtest", type="primary"):
-        st.info("Configure the strategy and click **Run Backtest**.")
+    if not st.button("Run Walk-Forward Backtest", type="primary"):
+        st.info("Configure the strategy and click **Run Walk-Forward Backtest**.")
         return
 
-    with st.spinner(f"Training {model_name} and running backtest..."):
+    with st.spinner(f"Training {model_name} across {n_splits} walk-forward folds..."):
         df = _load_featured(ticker, start_date, end_date)
         if df is None or df.empty:
             st.error(f"No data available for {ticker}")
             return
 
         X, y = create_supervised_dataset(df, target_col="target_return_1d", horizon=horizon)
-        X_train, X_test, y_train, y_test = chronological_split(X, y, test_size=0.2, gap=horizon)
-
-        from models.ml_models import get_ml_model
-
-        if model_name in BASELINE_MODELS:
-            model = NaiveLastClose() if model_name == "NaiveLastClose" else NaiveLastReturn(horizon=horizon)
-            model.fit(X_train, y_train)
-        else:
-            model = get_ml_model(model_name, scale=True)
-            model.fit(X_train, y_train)
-
-        preds = model.predict(X_test)
-
-        if stride_mode:
-            signals = signals_from_predictions_strided(preds, threshold=signal_threshold, stride=horizon)
-        else:
-            signals = signals_from_predictions(preds, threshold=signal_threshold)
-
-        prices = df.loc[X_test.index, "Close"]
-        if len(signals) != len(prices):
-            st.error("Signal/price alignment error.")
-            return
+        prices = df.loc[X.index, "Close"]
 
         config = BacktestConfig(
             initial_capital=initial_capital,
@@ -350,152 +330,190 @@ def _render_backtest(ticker: str, start_date, end_date, horizon: int) -> None:
             slippage_bps=slippage_bps,
             stop_loss=stop_loss,
         )
-        result = run_backtest(prices, signals, config)
-        benchmark_result = run_buy_and_hold(prices, config)
+        try:
+            results = walk_forward_backtest(
+                X,
+                y,
+                prices,
+                model_name=model_name,
+                config=config,
+                n_splits=n_splits,
+                horizon=horizon,
+                signal_threshold=signal_threshold,
+                thresholds=threshold_scenarios(signal_threshold),
+                cost_multipliers=(1.0, 2.0, 3.0),
+                stride=horizon if stride_mode else 1,
+            )
+        except (ImportError, ValueError) as error:
+            st.error(f"Walk-forward evaluation could not run: {error}")
+            return
 
-    st.subheader("Backtest Summary")
-    summary = result.to_dict()
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Total Return", f"{summary['total_return_pct']:.2f}%")
-    m2.metric("Final Value", f"{summary['final_value']:,.2f}")
-    m3.metric("Trades", summary["trades"])
-    m4.metric("Win Rate", f"{summary['win_rate_pct']:.1f}%")
-
-    m5, m6, m7, m8 = st.columns(4)
-    m5.metric("Sharpe", f"{summary['sharpe']:.2f}")
-    m6.metric("Max Drawdown", f"{summary['max_drawdown_pct']:.2f}%")
-    m7.metric("VaR (95%)", f"{summary['var_pct']:.2f}%")
-    m8.metric("Initial Capital", f"{summary['initial_capital']:,.2f}")
-
-    benchmark_col, excess_col = st.columns(2)
-    benchmark_col.metric(
-        "Cost-adjusted Buy & Hold Return",
-        f"{benchmark_result.total_return * 100:+.2f}%",
-    )
-    excess_return = result.total_return - benchmark_result.total_return
-    excess_col.metric(
-        "Strategy minus Buy & Hold",
-        f"{excess_return * 100:+.2f} percentage points",
-    )
-
+    st.subheader("Walk-Forward Results")
     st.caption(
-        "Signals are produced per forecast origin over the selected horizon; the engine "
-        "executes each signal at the next observed close, never at the close that created "
-        "it. New positions are not opened on the final price observation because no later "
-        "close is available to measure them; open positions are liquidated at the final close. "
-        "Short positions are idealized: borrow fees, locate requirements, margin calls, "
-        "and liquidity constraints are not modeled."
+        "Each row is a separate out-of-sample fold. The fold range describes observed "
+        "variation, not a statistical confidence interval. Signals execute at the next "
+        "observed close; final unexecutable signals are ignored. Short positions omit "
+        "borrow fees, locate requirements, margin calls, and liquidity constraints."
     )
 
-    st.subheader("Equity Curve")
-    fig_eq = go.Figure()
-    fig_eq.add_trace(go.Scatter(
-        x=result.equity_curve.index,
-        y=result.equity_curve.values,
-        mode="lines",
-        name="Equity",
-        line=dict(color="steelblue"),
-    ))
-    fig_eq.add_trace(go.Scatter(
-        x=benchmark_result.equity_curve.index,
-        y=benchmark_result.equity_curve.values,
-        mode="lines",
-        name="Cost-adjusted Buy & Hold",
-        line=dict(color="darkorange", dash="dash"),
-    ))
-    fig_eq.add_hline(y=config.initial_capital, line_dash="dash", line_color="gray")
-    fig_eq.update_layout(
-        title="Portfolio Equity",
-        xaxis_title="Date",
-        yaxis_title="Equity",
-        height=380,
+    base_results = results[
+        (results["signal_threshold"] == float(signal_threshold))
+        & (results["cost_multiplier"] == 1.0)
+    ].sort_values("fold")
+    if base_results.empty:
+        st.error("The selected threshold did not produce a walk-forward result.")
+        return
+
+    strategy_returns = base_results["strategy_return_pct"]
+    mean_strategy = float(strategy_returns.mean())
+    mean_benchmark = float(base_results["benchmark_return_pct"].mean())
+    mean_excess = float(base_results["excess_return_pct_points"].mean())
+    worst_drawdown = float(base_results["max_drawdown_pct"].min())
+    mean_col, benchmark_col, excess_col, drawdown_col = st.columns(4)
+    mean_col.metric("Mean Fold Return", f"{mean_strategy:+.2f}%")
+    benchmark_col.metric("Mean Benchmark Return", f"{mean_benchmark:+.2f}%")
+    excess_col.metric("Mean Fold Excess", f"{mean_excess:+.2f} pp")
+    drawdown_col.metric("Worst Fold Drawdown", f"{worst_drawdown:.2f}%")
+    st.caption(
+        f"Base-scenario strategy returns ranged from {strategy_returns.min():+.2f}% "
+        f"to {strategy_returns.max():+.2f}% across {len(base_results)} folds."
+    )
+
+    plot_results = results.copy()
+    plot_results["cost_scenario"] = plot_results["cost_multiplier"].map(
+        lambda value: f"{value:g}×"
+    )
+    plot_results["threshold_scenario"] = plot_results["signal_threshold"].map(
+        lambda value: f"{value:.4f}"
+    )
+    fig = px.line(
+        plot_results,
+        x="fold",
+        y="excess_return_pct_points",
+        color="cost_scenario",
+        line_dash="threshold_scenario",
+        markers=True,
+        title="Walk-forward excess return by fold and sensitivity scenario",
+        labels={
+            "fold": "Out-of-sample fold",
+            "excess_return_pct_points": "Strategy minus benchmark (pp)",
+            "cost_scenario": "Cost multiplier",
+            "threshold_scenario": "Signal threshold",
+        },
         template="plotly_white",
     )
-    st.plotly_chart(fig_eq, use_container_width=True)
+    fig.update_layout(height=420)
+    st.plotly_chart(fig, use_container_width=True)
 
-    st.subheader("Drawdown")
-    equity = result.equity_curve
-    running_max = equity.cummax()
-    drawdown = (equity - running_max) / running_max * 100
-    fig_dd = go.Figure(go.Scatter(
-        x=drawdown.index,
-        y=drawdown.values,
-        mode="lines",
-        name="Drawdown %",
-        fill="tozeroy",
-        line=dict(color="firebrick"),
-    ))
-    fig_dd.update_layout(
-        title="Drawdown (%)",
-        xaxis_title="Date",
-        yaxis_title="Drawdown %",
-        height=320,
-        template="plotly_white",
+    display_columns = [
+        "fold", "train_start", "train_end", "test_start", "test_end",
+        "signal_threshold", "cost_multiplier", "strategy_return_pct",
+        "benchmark_return_pct", "excess_return_pct_points", "max_drawdown_pct",
+        "trades", "sharpe",
+    ]
+    st.dataframe(
+        results[display_columns].style.format({
+            "signal_threshold": "{:.4f}",
+            "cost_multiplier": "{:.1f}×",
+            "strategy_return_pct": "{:+.2f}%",
+            "benchmark_return_pct": "{:+.2f}%",
+            "excess_return_pct_points": "{:+.2f} pp",
+            "max_drawdown_pct": "{:.2f}%",
+            "sharpe": "{:.2f}",
+        }),
+        use_container_width=True,
     )
-    st.plotly_chart(fig_dd, use_container_width=True)
 
-    record = st.checkbox("Record this run to the experiment registry", value=True)
-    if record:
+    should_record = st.checkbox("Record this run to the experiment registry", value=True)
+    provenance = df.attrs.get("data_provenance", {})
+    fingerprint = dataframe_fingerprint(df)
+    snapshot = None
+    run_id = None
+    report_created_at = datetime.now(timezone.utc).isoformat()
+    sensitivity_rows = results.to_dict(orient="records")
+    base_rows = base_results.to_dict(orient="records")
+    report_metrics = {
+        "mean_fold_strategy_return_pct": mean_strategy,
+        "mean_fold_benchmark_return_pct": mean_benchmark,
+        "mean_fold_excess_pct_points": mean_excess,
+        "worst_fold_drawdown_pct": worst_drawdown,
+        "strategy_fold_return_min_pct": float(strategy_returns.min()),
+        "strategy_fold_return_max_pct": float(strategy_returns.max()),
+        "fold_count": len(base_results),
+    }
+    settings = {
+        "validation": "expanding_window_walk_forward",
+        "n_splits": n_splits,
+        "horizon": horizon,
+        "gap": horizon,
+        "signal_threshold": signal_threshold,
+        "threshold_scenarios": list(threshold_scenarios(signal_threshold)),
+        "cost_multipliers": [1.0, 2.0, 3.0],
+        "stride": horizon if stride_mode else 1,
+        "fill_convention": "next_observed_close",
+        "initial_capital": initial_capital,
+        "position_size": config.position_size,
+        "transaction_cost_bps_per_side": transaction_cost_bps,
+        "slippage_bps_per_side": slippage_bps,
+        "stop_loss": stop_loss,
+        "benchmark": "cost_matched_long_only_buy_and_hold",
+    }
+    if should_record:
         snapshot = save_data_snapshot(df)
-        model_parameters = (
-            model.get_params(deep=True)
-            if callable(getattr(model, "get_params", None))
-            else None
-        )
+        fingerprint = snapshot["sha256"]
         run_id = log_experiment({
-            "category": "backtest",
+            "category": "walk_forward_backtest",
             "ticker": ticker,
             "horizon": horizon,
             "model": model_name,
-            "signal_threshold": signal_threshold,
-            "stride": horizon if stride_mode else 1,
-            "MAE": None,
-            "RMSE": None,
-            "DirectionalAccuracy": None,
-            "total_return_pct": summary["total_return_pct"],
-            "sharpe": summary["sharpe"],
-            "max_drawdown_pct": summary["max_drawdown_pct"],
-            "trades": summary["trades"],
-            "buy_hold_return_pct": round(benchmark_result.total_return * 100, 4),
-            "excess_vs_buy_hold_pct_points": round(excess_return * 100, 4),
+            **report_metrics,
             "run_metadata": {
                 "data": {
-                    "provider": "Yahoo Finance",
-                    "adapter": "yfinance",
-                    "interval": "1d",
-                    "auto_adjust": True,
+                    **provenance,
                     "requested_start": str(start_date) if start_date else None,
                     "requested_end": str(end_date) if end_date else None,
                     "observed_start": df.index.min().isoformat(),
                     "observed_end": df.index.max().isoformat(),
-                    "rows": len(df),
-                    "evaluation_start": X_test.index.min().isoformat(),
-                    "evaluation_end": X_test.index.max().isoformat(),
-                    "evaluation_rows": len(X_test),
+                    "processed_rows": len(df),
+                    "evaluation_start": base_results["test_start"].min(),
+                    "evaluation_end": base_results["test_end"].max(),
+                    "dataset_fingerprint": fingerprint,
                     "snapshot_stage": "cleaned_and_feature_engineered",
                     "snapshot": snapshot,
                 },
-                "settings": {
-                    "test_size": 0.2,
-                    "gap": horizon,
-                    "fill_convention": "next_observed_close",
-                    "benchmark": "long_only_buy_and_hold",
-                    "signal_threshold": signal_threshold,
-                    "stride": horizon if stride_mode else 1,
-                    "initial_capital": initial_capital,
-                    "position_size": config.position_size,
-                    "transaction_cost_bps": transaction_cost_bps,
-                    "slippage_bps": slippage_bps,
-                    "stop_loss": stop_loss,
-                    "missing_value_method": "ffill",
-                    "moving_average_windows": list(MA_WINDOWS),
-                    "volatility_window": VOLATILITY_WINDOW,
-                    "momentum_window": MOMENTUM_WINDOW,
-                    "model_parameters": model_parameters,
-                },
+                "settings": settings,
+                "base_scenario_fold_results": base_rows,
+                "sensitivity_results": sensitivity_rows,
             },
         })
         st.success(f"Recorded run `{run_id[:8]}`.")
+
+    report = {
+        "report_version": 1,
+        "created_at": report_created_at,
+        "run_id": run_id,
+        "recorded_in_registry": should_record,
+        "ticker": ticker,
+        "model": model_name,
+        "metrics": report_metrics,
+        "settings": settings,
+        "data": {
+            **provenance,
+            "fingerprint_algorithm": "SHA-256 of deterministic gzip CSV",
+            "dataset_fingerprint": fingerprint,
+            "snapshot": snapshot,
+        },
+        "base_scenario_folds": base_rows,
+        "sensitivity_results": sensitivity_rows,
+    }
+    st.download_button(
+        "Download experiment report (JSON)",
+        data=serialize_experiment_report(report),
+        file_name=f"{ticker}_walk_forward_report.json",
+        mime="application/json",
+    )
+    if not should_record:
+        st.caption("The report includes a dataset fingerprint, but this run's snapshot was not retained.")
 
 
 # ----------------------------------------------------------------------

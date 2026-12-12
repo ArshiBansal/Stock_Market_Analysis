@@ -12,6 +12,7 @@ import hashlib
 import io
 import json
 import logging
+import math
 import os
 import platform
 import re
@@ -83,8 +84,7 @@ def _snapshot_path(reference: Dict[str, Any]) -> Path:
     return EXPERIMENTS_DIR / "data_snapshots" / f"{digest}.csv.gz"
 
 
-def save_data_snapshot(df: pd.DataFrame) -> Dict[str, Any]:
-    """Save a replayable, content-addressed CSV snapshot for an experiment."""
+def _serialize_data_snapshot(df: pd.DataFrame) -> bytes:
     if not isinstance(df.index, pd.DatetimeIndex) or df.index.tz is not None:
         raise ValueError("data snapshots require a timezone-naive DatetimeIndex")
     if (
@@ -101,7 +101,54 @@ def save_data_snapshot(df: pd.DataFrame) -> Dict[str, Any]:
         float_format="%.17g",
         lineterminator="\n",
     ).encode("utf-8")
-    compressed = gzip.compress(csv_bytes, mtime=0)
+    return gzip.compress(csv_bytes, mtime=0)
+
+
+def dataframe_fingerprint(df: pd.DataFrame) -> str:
+    """Return the deterministic SHA-256 fingerprint used by saved data snapshots."""
+    return hashlib.sha256(_serialize_data_snapshot(df)).hexdigest()
+
+
+def serialize_experiment_report(report: Dict[str, Any]) -> str:
+    """Serialize a portable experiment report as readable JSON."""
+    if not isinstance(report, dict):
+        raise TypeError("experiment report must be a dictionary")
+    return json.dumps(
+        _json_safe(report),
+        indent=2,
+        sort_keys=True,
+        default=str,
+        allow_nan=False,
+    ) + "\n"
+
+
+def _json_safe(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {str(key): _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if hasattr(value, "item") and callable(value.item):
+        try:
+            scalar = value.item()
+        except (TypeError, ValueError):
+            scalar = value
+        if scalar is not value:
+            return _json_safe(scalar)
+    if hasattr(value, "isoformat") and callable(value.isoformat):
+        return value.isoformat()
+    try:
+        if pd.isna(value):
+            return None
+    except (TypeError, ValueError):
+        pass
+    return value
+
+
+def save_data_snapshot(df: pd.DataFrame) -> Dict[str, Any]:
+    """Save a replayable, content-addressed CSV snapshot for an experiment."""
+    compressed = _serialize_data_snapshot(df)
     digest = hashlib.sha256(compressed).hexdigest()
     relative_path = f"data_snapshots/{digest}.csv.gz"
     path = _snapshot_path({"path": relative_path, "sha256": digest})
@@ -200,7 +247,14 @@ def log_experiment(record: Dict[str, Any]) -> str:
     payload["run_metadata"] = run_metadata
 
     with EXPERIMENTS_FILE.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(payload, default=str) + "\n")
+        fh.write(
+            json.dumps(
+                _json_safe(payload),
+                separators=(",", ":"),
+                default=str,
+                allow_nan=False,
+            ) + "\n"
+        )
 
     return run_id
 

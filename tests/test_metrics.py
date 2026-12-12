@@ -130,3 +130,19 @@ def test_chronological_split_leaves_requested_gap():
     assert X_test.index.tolist() == list(range(7, 10))
     assert y_train.index.equals(X_train.index)
     assert y_test.index.equals(X_test.index)
+
+
+def test_chronological_split_rejects_misaligned_dates_and_lengths():
+    X = pd.DataFrame({"value": [1, 2, 3]}, index=pd.date_range("2024-01-01", periods=3))
+    y = pd.Series([1, 2, 3], index=pd.date_range("2024-01-02", periods=3))
+
+    with pytest.raises(ValueError, match="identical indexes"):
+        chronological_split(X, y)
+    with pytest.raises(ValueError, match="same number"):
+        chronological_split(np.arange(3), np.arange(2))
+
+
+@pytest.mark.parametrize("test_size", [0, 1, -0.1, 1.1, float("nan"), True])
+def test_chronological_split_rejects_invalid_test_size(test_size):
+    with pytest.raises(ValueError, match="test_size"):
+        chronological_split(np.arange(10), np.arange(10), test_size=test_size)

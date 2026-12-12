@@ -232,11 +232,23 @@ def load_featured_prices(
     Models & Evaluation, Research, and Scenario Lab tabs.
     """
     from data.fetch import fetch_ohlcv
-    from data.preprocess import clean_ohlcv, handle_missing_values
+    from data.preprocess import clean_ohlcv, handle_missing_values, quality_report
 
     raw = fetch_ohlcv(tickers=ticker, start=start, end=end, period=period)
     if ticker not in raw or raw[ticker].empty:
         return None
-    df = clean_ohlcv(raw[ticker])
+    raw_df = raw[ticker]
+    raw_quality = quality_report(raw_df, ticker=ticker)
+    provenance = dict(raw_df.attrs.get("data_provenance", {}))
+    df = clean_ohlcv(raw_df)
     df = handle_missing_values(df, method="ffill")
-    return add_technical_features(df, dropna=True)
+    df = add_technical_features(df, dropna=True)
+    provenance["raw_quality"] = raw_quality
+    provenance["preprocessing"] = {
+        "missing_value_method": "ffill",
+        "max_forward_fill_rows": 5,
+        "cleaned_rows": len(df),
+        "feature_pipeline": "add_technical_features",
+    }
+    df.attrs["data_provenance"] = provenance
+    return df

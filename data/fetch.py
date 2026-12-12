@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import logging
 import streamlit as st
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pandas as pd
 import yfinance as yf
@@ -38,6 +39,41 @@ def get_failed_tickers() -> Dict[str, str]:
 
 def _clear_failed_tickers() -> None:
     _FAILED_TICKERS.clear()
+
+
+def _market_timezone(name: Optional[str]) -> ZoneInfo:
+    if name:
+        try:
+            return ZoneInfo(name)
+        except ZoneInfoNotFoundError:
+            logger.warning("Unknown exchange timezone %r; using UTC for freshness checks", name)
+    return ZoneInfo("UTC")
+
+
+def _expected_latest_weekday(now_local: datetime):
+    """Approximate the latest complete weekday observation, without holiday data."""
+    if now_local.weekday() < 5 and now_local.hour >= 20:
+        return now_local.date()
+    expected = now_local.date() - timedelta(days=1)
+    while expected.weekday() >= 5:
+        expected -= timedelta(days=1)
+    return expected
+
+
+def _daily_observation_is_stale(
+    observation_timestamp,
+    now: datetime,
+    exchange_timezone: Optional[str] = None,
+) -> bool:
+    """Weekday-based daily-bar freshness estimate; exchange holidays are not modeled."""
+    market_tz = _market_timezone(exchange_timezone)
+    observed = pd.Timestamp(observation_timestamp)
+    if observed.tzinfo is None:
+        observed = observed.tz_localize(market_tz)
+    else:
+        observed = observed.tz_convert(market_tz)
+    now_local = now.astimezone(market_tz)
+    return observed.date() < _expected_latest_weekday(now_local)
 
 
 def validate_tickers(
@@ -144,6 +180,16 @@ def fetch_ohlcv(
 
             df["Ticker"] = ticker
             df["Region"] = TICKER_TO_REGION.get(ticker, "Unknown")
+            df.attrs["data_provenance"] = {
+                "provider": "Yahoo Finance",
+                "adapter": "yfinance",
+                "retrieved_at": datetime.now(timezone.utc).isoformat(),
+                "interval": interval,
+                "auto_adjust": auto_adjust,
+                "requested_period": period if not (start or end) else None,
+                "requested_start": start,
+                "requested_end": end,
+            }
 
             results[ticker] = df
             _FAILED_TICKERS.pop(ticker, None)
@@ -165,12 +211,14 @@ def fetch_latest_quote(ticker: str) -> Dict:
         t = yf.Ticker(ticker)
         info = t.info or {}
         hist = t.history(period="5d", interval="1d", auto_adjust=True)
+        retrieved_at = datetime.now(timezone.utc)
 
         if hist.empty:
             return {
                 "ticker": ticker,
                 "error": "No data returned",
                 "stale": True,
+                "retrieved_at": retrieved_at.isoformat(),
             }
 
         last = hist.iloc[-1]
@@ -182,25 +230,17 @@ def fetch_latest_quote(ticker: str) -> Dict:
         change_pct = (change / prev_close * 100) if prev_close else 0.0
 
         # ---------- Timestamp handling ----------
-        last_ts = hist.index[-1]
-
-        # Convert to timezone-naive UTC
-        if getattr(last_ts, "tz", None) is not None or getattr(last_ts, "tzinfo", None) is not None:
-            try:
-                last_ts = last_ts.tz_convert("UTC").tz_localize(None)
-            except Exception:
-                last_ts = last_ts.tz_localize(None) if hasattr(last_ts, "tz_localize") else last_ts
-
-        if hasattr(last_ts, "to_pydatetime"):
-            last_ts = last_ts.to_pydatetime()
-
-        # Ensure last_ts is naive
-        if getattr(last_ts, "tzinfo", None) is not None:
-            last_ts = last_ts.replace(tzinfo=None)
-
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
-        age_hours = (now - last_ts).total_seconds() / 3600 if last_ts else 999.0
-        stale = age_hours > 24
+        market_tz_name = info.get("exchangeTimezoneName")
+        market_tz = _market_timezone(market_tz_name)
+        last_ts = pd.Timestamp(hist.index[-1])
+        if last_ts.tzinfo is None:
+            last_ts = last_ts.tz_localize(market_tz)
+        else:
+            last_ts = last_ts.tz_convert(market_tz)
+        age_hours = (
+            retrieved_at - last_ts.to_pydatetime().astimezone(timezone.utc)
+        ).total_seconds() / 3600
+        stale = _daily_observation_is_stale(last_ts, retrieved_at, market_tz_name)
 
         return {
             "ticker": ticker,
@@ -212,9 +252,11 @@ def fetch_latest_quote(ticker: str) -> Dict:
             "low": round(float(last["Low"]), 4),
             "open": round(float(last["Open"]), 4),
             "prev_close": round(prev_close, 4),
-            "timestamp": last_ts,
+            "timestamp": last_ts.to_pydatetime(),
             "age_hours": round(age_hours, 1),
             "stale": stale,
+            "retrieved_at": retrieved_at.isoformat(),
+            "freshness_basis": "weekday estimate; exchange holidays are not modeled",
             "currency": info.get("currency", "N/A"),
             "exchange": info.get("exchange", "N/A"),
             "region": TICKER_TO_REGION.get(ticker, "Unknown"),

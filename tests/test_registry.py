@@ -3,6 +3,7 @@ Zephyr – Unit tests for the experiment registry
 (models/registry.py)
 """
 
+import json
 import pandas as pd
 import pytest
 
@@ -27,6 +28,31 @@ def test_log_and_load_roundtrip(tmp_registry):
     assert row["category"] == "backtest"
     assert row["ticker"] == "AAPL"
     assert "timestamp" in row and "run_id" in row
+
+
+def test_experiment_report_serializes_settings_and_fingerprint():
+    report = {
+        "settings": {"validation": "expanding_window_walk_forward"},
+        "data": {"dataset_fingerprint": "abc123"},
+        "metrics": {"sharpe": float("nan")},
+    }
+
+    encoded = registry.serialize_experiment_report(report)
+    decoded = json.loads(encoded)
+
+    assert '"dataset_fingerprint": "abc123"' in encoded
+    assert '"validation": "expanding_window_walk_forward"' in encoded
+    assert decoded["metrics"]["sharpe"] is None
+    with pytest.raises(TypeError, match="dictionary"):
+        registry.serialize_experiment_report([])
+
+
+def test_log_experiment_normalizes_non_finite_metrics_to_json_null(tmp_registry):
+    registry.log_experiment({"metric": float("nan")})
+
+    record = json.loads(registry.EXPERIMENTS_FILE.read_text(encoding="utf-8"))
+
+    assert record["metric"] is None
 
 
 def test_load_empty_when_no_file(tmp_registry):
@@ -89,6 +115,7 @@ def test_data_snapshot_roundtrip_is_content_addressed_and_replayable(tmp_registr
     pd.testing.assert_frame_equal(
         registry.load_data_snapshot(reference), frame, check_freq=False
     )
+    assert registry.dataframe_fingerprint(frame) == reference["sha256"]
     assert reference["sha256"] == duplicate_reference["sha256"]
     assert reference["path"] == duplicate_reference["path"]
 

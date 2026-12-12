@@ -11,6 +11,7 @@ from data.features import (
     add_technical_features,
     get_feature_columns,
     create_supervised_dataset,
+    load_featured_prices,
 )
 
 
@@ -58,6 +59,38 @@ def test_add_technical_features_no_future_leakage(sample_ohlcv):
     # Allow small floating point differences
     diff = (df_feat["target_return_1d"] - expected).abs().dropna()
     assert (diff < 1e-8).all()
+
+
+def test_future_price_changes_do_not_change_prior_features(sample_ohlcv):
+    cutoff = sample_ohlcv.index[80]
+    original = add_technical_features(sample_ohlcv, dropna=False)
+    changed_history = sample_ohlcv.copy()
+    changed_history.loc[changed_history.index > cutoff, ["Open", "High", "Low", "Close"]] *= 3
+    changed = add_technical_features(changed_history, dropna=False)
+    feature_columns = get_feature_columns(original)
+
+    pd.testing.assert_frame_equal(
+        original.loc[:cutoff, feature_columns],
+        changed.loc[:cutoff, feature_columns],
+    )
+
+
+def test_feature_loader_preserves_data_provenance(sample_ohlcv, monkeypatch):
+    import data.fetch as fetch_module
+
+    raw = sample_ohlcv.copy()
+    raw.attrs["data_provenance"] = {
+        "provider": "Yahoo Finance",
+        "retrieved_at": "2026-01-01T12:00:00+00:00",
+        "auto_adjust": True,
+    }
+    monkeypatch.setattr(fetch_module, "fetch_ohlcv", lambda **kwargs: {"TEST": raw})
+
+    featured = load_featured_prices("TEST")
+
+    assert featured.attrs["data_provenance"]["provider"] == "Yahoo Finance"
+    assert featured.attrs["data_provenance"]["retrieved_at"] == "2026-01-01T12:00:00+00:00"
+    assert featured.attrs["data_provenance"]["preprocessing"]["missing_value_method"] == "ffill"
 
 
 def test_required_feature_columns_exist(sample_ohlcv):

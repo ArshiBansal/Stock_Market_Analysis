@@ -82,7 +82,7 @@ def render_overview(filters: Dict[str, Any]) -> None:
         stale = quote.get("stale", False)
 
         if ts:
-            st.write(ts.strftime("%Y-%m-%d %H:%M") if hasattr(ts, "strftime") else str(ts))
+            st.write(ts.strftime("%Y-%m-%d %H:%M %Z") if hasattr(ts, "strftime") else str(ts))
         else:
             st.write("N/A")
 
@@ -90,6 +90,10 @@ def render_overview(filters: Dict[str, Any]) -> None:
             st.error(f"⚠️ Data appears stale ({age:.1f} hours old)")
         else:
             st.success(f"Data age: {age:.1f} hours")
+        retrieved_at = quote.get("retrieved_at")
+        if retrieved_at:
+            st.caption(f"Retrieved: {retrieved_at}")
+        st.caption(quote.get("freshness_basis", "Freshness uses a 24-hour age threshold."))
 
     # ------------------------------------------------------------------
     # Quick stats table
@@ -133,6 +137,14 @@ def _render_data_and_features(ticker: str, start_date, end_date) -> None:
         return
 
     df = raw[ticker].copy()
+    provenance = df.attrs.get("data_provenance", {})
+    st.caption(
+        f"Source: {provenance.get('provider', 'Unknown')} via "
+        f"{provenance.get('adapter', 'unknown')}; "
+        f"retrieved: {provenance.get('retrieved_at', 'unknown')}; "
+        f"interval: {provenance.get('interval', 'unknown')}; "
+        f"auto-adjusted: {provenance.get('auto_adjust', 'unknown')}."
+    )
 
     st.subheader("Data Quality")
     report = quality_report(df, ticker=ticker)
@@ -155,6 +167,10 @@ def _render_data_and_features(ticker: str, start_date, end_date) -> None:
         index=0,
         help="Forward-fill is recommended for price data",
         key="rawdata_fill",
+    )
+    st.caption(
+        f"Selected missing-value policy: `{fill_method}` "
+        "(forward fill is limited to five rows)."
     )
 
     df_clean = clean_ohlcv(df)
