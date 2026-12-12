@@ -115,7 +115,7 @@ def test_data_snapshot_roundtrip_is_content_addressed_and_replayable(tmp_registr
     pd.testing.assert_frame_equal(
         registry.load_data_snapshot(reference), frame, check_freq=False
     )
-    assert registry.dataframe_fingerprint(frame) == reference["sha256"]
+    assert registry.dataframe_fingerprint(frame) == reference["data_sha256"]
     assert reference["sha256"] == duplicate_reference["sha256"]
     assert reference["path"] == duplicate_reference["path"]
 
@@ -126,6 +126,9 @@ def test_data_snapshot_checksum_and_reference_are_validated(tmp_registry):
         index=pd.date_range("2025-01-01", periods=2, name="Date"),
     )
     reference = registry.save_data_snapshot(frame)
+    with pytest.raises(ValueError, match="dataset fingerprint"):
+        registry.load_data_snapshot({**reference, "data_sha256": "0" * 64})
+
     path = tmp_registry / reference["path"]
     path.write_bytes(path.read_bytes() + b"corruption")
 

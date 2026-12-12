@@ -127,6 +127,10 @@ def _render_classical(df: pd.DataFrame, ticker: str, horizon: int, selected_mode
         default=default_selection,
         key="classical_models",
     )
+    st.caption(
+        "When you select a learned model, both simple return baselines are added "
+        "automatically so its scores remain directly comparable."
+    )
 
     if st.button("Run ML Comparison", type="primary"):
         if not models_to_run:

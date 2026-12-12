@@ -68,6 +68,18 @@ def _make_model(model_name: str, horizon: int):
     raise ValueError(f"Unknown strategy model: {model_name}")
 
 
+def _simple_model_parameters(model) -> dict:
+    if not callable(getattr(model, "get_params", None)):
+        return {}
+    parameters = {}
+    for key, value in model.get_params(deep=True).items():
+        if isinstance(value, np.generic):
+            value = value.item()
+        if value is None or isinstance(value, (str, int, float, bool)):
+            parameters[key] = value
+    return parameters
+
+
 def walk_forward_backtest(
     X: pd.DataFrame,
     y: pd.Series,
@@ -116,6 +128,7 @@ def walk_forward_backtest(
 
     splitter = TimeSeriesSplit(n_splits=n_splits, gap=horizon)
     records = []
+    model_parameters = None
     for fold_number, (train_positions, test_positions) in enumerate(splitter.split(X), start=1):
         X_train = X.iloc[train_positions]
         y_train = y.iloc[train_positions]
@@ -123,6 +136,8 @@ def walk_forward_backtest(
         prices_test = prices.iloc[test_positions]
 
         model = _make_model(model_name, horizon)
+        if model_parameters is None:
+            model_parameters = _simple_model_parameters(model)
         model.fit(X_train, y_train)
         predictions = np.asarray(model.predict(X_test), dtype=float).reshape(-1)
         if len(predictions) != len(X_test) or not np.isfinite(predictions).all():
@@ -169,4 +184,6 @@ def walk_forward_backtest(
                     "sharpe": strategy_result.sharpe,
                 })
 
-    return pd.DataFrame.from_records(records)
+    results = pd.DataFrame.from_records(records)
+    results.attrs["model_parameters"] = model_parameters or {}
+    return results

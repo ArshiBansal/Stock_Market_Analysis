@@ -198,6 +198,14 @@ def run_model_comparison(
             "RandomForest",
             "HistGradientBoosting",
         ]
+    else:
+        models = list(models)
+        if any(name in ML_MODEL_MAP or name in ("LSTM", "GRU") for name in models):
+            models = list(dict.fromkeys([
+                "NaiveLastClose",
+                "NaiveLastReturn",
+                *models,
+            ]))
 
     X_train, X_test, y_train, y_test = chronological_split(
         X, y, test_size=test_size, gap=horizon

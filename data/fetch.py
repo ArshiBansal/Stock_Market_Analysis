@@ -256,7 +256,10 @@ def fetch_latest_quote(ticker: str) -> Dict:
             "age_hours": round(age_hours, 1),
             "stale": stale,
             "retrieved_at": retrieved_at.isoformat(),
-            "freshness_basis": "weekday estimate; exchange holidays are not modeled",
+            "freshness_basis": (
+                "weekday estimate with a 20:00 exchange-local cutoff; "
+                "exchange holidays are not modeled"
+            ),
             "currency": info.get("currency", "N/A"),
             "exchange": info.get("exchange", "N/A"),
             "region": TICKER_TO_REGION.get(ticker, "Unknown"),

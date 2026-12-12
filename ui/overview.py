@@ -93,7 +93,10 @@ def render_overview(filters: Dict[str, Any]) -> None:
         retrieved_at = quote.get("retrieved_at")
         if retrieved_at:
             st.caption(f"Retrieved: {retrieved_at}")
-        st.caption(quote.get("freshness_basis", "Freshness uses a 24-hour age threshold."))
+        st.caption(quote.get(
+            "freshness_basis",
+            "Weekday-based freshness estimate; exchange holidays are not modeled.",
+        ))
 
     # ------------------------------------------------------------------
     # Quick stats table

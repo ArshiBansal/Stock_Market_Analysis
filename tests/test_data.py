@@ -127,6 +127,9 @@ def test_fetch_latest_quote(mock_yfinance):
     assert "ticker" in quote
     # Either we get price data or an error key
     assert "price" in quote or "error" in quote
+    if "price" in quote:
+        assert quote["retrieved_at"]
+        assert "weekday estimate" in quote["freshness_basis"]
 
 
 def test_get_failed_tickers_returns_dict():

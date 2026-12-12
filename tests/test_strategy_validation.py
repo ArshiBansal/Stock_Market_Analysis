@@ -51,6 +51,7 @@ def test_walk_forward_backtest_uses_purged_folds_and_returns_sensitivity_rows():
         "excess_return_pct_points",
         "max_drawdown_pct",
     } <= set(results.columns)
+    assert results.attrs["model_parameters"]["horizon"] == 2
 
 
 def test_walk_forward_cost_sensitivity_does_not_improve_same_fold_return():

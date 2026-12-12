@@ -49,3 +49,20 @@ def test_model_comparison_uses_horizon_for_return_baseline():
 
     assert results.loc["NaiveLastReturn", "MAE"] == pytest.approx(0.0)
     assert results.loc["NaiveLastClose", "MAE"] == pytest.approx(expected_return)
+
+
+def test_model_comparison_adds_simple_baselines_for_learned_models():
+    X = pd.DataFrame({
+        "return_1d": np.linspace(-0.02, 0.02, 40),
+        "feature": np.arange(40, dtype=float),
+    })
+    y = pd.Series(np.linspace(-0.03, 0.03, 40))
+
+    results = run_model_comparison(
+        X,
+        y,
+        models=["HistGradientBoosting"],
+        test_size=0.25,
+    )
+
+    assert {"NaiveLastClose", "NaiveLastReturn", "HistGradientBoosting"} <= set(results["Model"])

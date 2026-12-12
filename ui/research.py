@@ -25,6 +25,7 @@ from models.registry import (
     load_experiments,
     clear_experiments,
     dataframe_fingerprint,
+    runtime_metadata,
     save_data_snapshot,
     serialize_experiment_report,
     summarize_experiments,
@@ -457,10 +458,11 @@ def _render_backtest(ticker: str, start_date, end_date, horizon: int) -> None:
         "slippage_bps_per_side": slippage_bps,
         "stop_loss": stop_loss,
         "benchmark": "cost_matched_long_only_buy_and_hold",
+        "model_parameters": results.attrs.get("model_parameters", {}),
     }
     if should_record:
         snapshot = save_data_snapshot(df)
-        fingerprint = snapshot["sha256"]
+        fingerprint = snapshot["data_sha256"]
         run_id = log_experiment({
             "category": "walk_forward_backtest",
             "ticker": ticker,
@@ -495,11 +497,12 @@ def _render_backtest(ticker: str, start_date, end_date, horizon: int) -> None:
         "recorded_in_registry": should_record,
         "ticker": ticker,
         "model": model_name,
+        "runtime": runtime_metadata(),
         "metrics": report_metrics,
         "settings": settings,
         "data": {
             **provenance,
-            "fingerprint_algorithm": "SHA-256 of deterministic gzip CSV",
+            "fingerprint_algorithm": "SHA-256 of canonical uncompressed CSV",
             "dataset_fingerprint": fingerprint,
             "snapshot": snapshot,
         },

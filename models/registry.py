@@ -66,6 +66,11 @@ def _default_run_metadata() -> Dict[str, Any]:
     }
 
 
+def runtime_metadata() -> Dict[str, Any]:
+    """Return a fresh copy of the runtime metadata used for experiment records."""
+    return _default_run_metadata()
+
+
 def _ensure_file() -> None:
     EXPERIMENTS_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -101,11 +106,11 @@ def _serialize_data_snapshot(df: pd.DataFrame) -> bytes:
         float_format="%.17g",
         lineterminator="\n",
     ).encode("utf-8")
-    return gzip.compress(csv_bytes, mtime=0)
+    return csv_bytes
 
 
 def dataframe_fingerprint(df: pd.DataFrame) -> str:
-    """Return the deterministic SHA-256 fingerprint used by saved data snapshots."""
+    """Return a stable SHA-256 fingerprint of the canonical uncompressed CSV."""
     return hashlib.sha256(_serialize_data_snapshot(df)).hexdigest()
 
 
@@ -148,7 +153,9 @@ def _json_safe(value: Any) -> Any:
 
 def save_data_snapshot(df: pd.DataFrame) -> Dict[str, Any]:
     """Save a replayable, content-addressed CSV snapshot for an experiment."""
-    compressed = _serialize_data_snapshot(df)
+    csv_bytes = _serialize_data_snapshot(df)
+    data_digest = hashlib.sha256(csv_bytes).hexdigest()
+    compressed = gzip.compress(csv_bytes, mtime=0)
     digest = hashlib.sha256(compressed).hexdigest()
     relative_path = f"data_snapshots/{digest}.csv.gz"
     path = _snapshot_path({"path": relative_path, "sha256": digest})
@@ -165,6 +172,7 @@ def save_data_snapshot(df: pd.DataFrame) -> Dict[str, Any]:
     return {
         "path": relative_path,
         "sha256": digest,
+        "data_sha256": data_digest,
         "format": "csv.gz",
         "rows": len(df),
         "columns": list(df.columns),
@@ -196,6 +204,13 @@ def load_data_snapshot(reference: Dict[str, Any]) -> pd.DataFrame:
         raise ValueError("data snapshot checksum does not match its registry reference")
 
     csv_bytes = gzip.decompress(compressed)
+    data_digest = reference.get("data_sha256")
+    if data_digest is not None and (
+        not isinstance(data_digest, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", data_digest)
+        or hashlib.sha256(csv_bytes).hexdigest() != data_digest
+    ):
+        raise ValueError("data snapshot dataset fingerprint does not match its registry reference")
     dtype_by_column = dict(zip(columns, dtypes))
     frame = pd.read_csv(
         io.BytesIO(csv_bytes),
