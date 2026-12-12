@@ -1,0 +1,6 @@
+# Optional model integrations; install only when using these model families.
+xgboost>=2.0.0
+lightgbm>=4.3.0
+tensorflow>=2.15.0
+shap>=0.44.0
+prophet>=1.1.5
