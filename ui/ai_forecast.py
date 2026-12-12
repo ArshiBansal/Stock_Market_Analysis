@@ -36,6 +36,7 @@ from models.uncertainty import (
 from config import (
     DISCLAIMER,
     BASELINE_MODELS,
+    DEFAULT_ML_MODEL,
     FORECAST_INTERVAL_LEVELS,
     DEFAULT_INTERVAL_LEVEL,
 )
@@ -124,7 +125,7 @@ def render_ai_forecast(filters: Dict[str, Any]) -> None:
     start_date = filters.get("start_date")
     end_date = filters.get("end_date")
     horizon = filters.get("horizon", 1)
-    selected_model = filters.get("model", "XGBoost")
+    selected_model = filters.get("model", DEFAULT_ML_MODEL)
 
     if not ticker:
         st.warning("Please select a ticker from the sidebar.")
@@ -234,16 +235,17 @@ def render_ai_forecast(filters: Dict[str, Any]) -> None:
                     point_forecast_return = float(model.predict(latest_features)[0])
 
                 else:
+                    fallback_model = "HistGradientBoosting"
                     st.warning(
                         f"Deep-learning model **{selected_model}** is best explored in the "
-                        "Neural Networks tab. Falling back to XGBoost for this view."
+                        f"Neural Networks tab. Falling back to {fallback_model} for this view."
                     )
                     artifact_name = _model_artifact_name(
-                        "XGBoost", horizon, start_date, end_date
+                        fallback_model, horizon, start_date, end_date
                     )
-                    model = get_ml_model("XGBoost", scale=True)
+                    model = get_ml_model(fallback_model, scale=True)
                     metadata = _model_cache_metadata(
-                        "XGBoost", horizon, start_date, end_date,
+                        fallback_model, horizon, start_date, end_date,
                         model, X_train, y_train,
                     )
                     if model_exists(artifact_name, ticker, metadata):

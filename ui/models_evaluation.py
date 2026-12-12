@@ -38,6 +38,7 @@ from utils.plotting import plot_candlestick
 from ui._common import render_segmented
 from config import (
     MODEL_EVAL_SECTIONS,
+    DEFAULT_ML_MODEL,
     ML_MODELS,
     DL_MODELS,
     BASELINE_MODELS,
@@ -61,7 +62,7 @@ def render_models_evaluation(filters: Dict[str, Any]) -> None:
     start_date = filters.get("start_date")
     end_date = filters.get("end_date")
     horizon = filters.get("horizon", 1)
-    selected_model = filters.get("model", "XGBoost")
+    selected_model = filters.get("model", DEFAULT_ML_MODEL)
 
     if not ticker:
         st.warning("Please select a ticker from the sidebar.")
@@ -110,7 +111,16 @@ def _render_classical(df: pd.DataFrame, ticker: str, horizon: int, selected_mode
 
     ml_and_baselines = BASELINE_MODELS + [m for m in ML_MODELS if m in ML_MODEL_MAP]
 
-    default_selection = [m for m in ["NaiveLastClose", "RandomForest", "XGBoost", "LightGBM"] if m in ml_and_baselines]
+    default_selection = [
+        m
+        for m in [
+            "NaiveLastClose",
+            "NaiveLastReturn",
+            "RandomForest",
+            "HistGradientBoosting",
+        ]
+        if m in ml_and_baselines
+    ]
     models_to_run = st.multiselect(
         "Select models to compare",
         options=ml_and_baselines,
@@ -284,7 +294,12 @@ def _render_evaluation(df: pd.DataFrame, ticker: str, horizon: int) -> None:
     st.caption(f"Evaluating cumulative returns over {horizon} trading day(s).")
 
     all_models = BASELINE_MODELS + list(ML_MODEL_MAP.keys()) + DL_MODELS
-    default_models = ["NaiveLastClose", "NaiveLastReturn", "RandomForest", "XGBoost", "LightGBM"]
+    default_models = [
+        "NaiveLastClose",
+        "NaiveLastReturn",
+        "RandomForest",
+        "HistGradientBoosting",
+    ]
 
     selected_models = st.multiselect(
         "Models to evaluate",

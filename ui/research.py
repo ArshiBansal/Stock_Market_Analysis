@@ -19,11 +19,12 @@ from models.baselines import NaiveLastClose, NaiveLastReturn
 from models.explainability import explain, local_contributions, _has_shap
 from models.tuning import tune_model
 from models.signals import signals_from_predictions, signals_from_predictions_strided
-from models.backtest import run_backtest, BacktestConfig
+from models.backtest import run_backtest, run_buy_and_hold, BacktestConfig
 from models.registry import (
     log_experiment,
     load_experiments,
     clear_experiments,
+    save_data_snapshot,
     summarize_experiments,
 )
 from ui._common import render_segmented
@@ -37,6 +38,10 @@ from config import (
     BACKTEST_DEFAULTS,
     DEFAULT_SIGNAL_THRESHOLD,
     BASELINE_MODELS,
+    DEFAULT_ML_MODEL,
+    MA_WINDOWS,
+    VOLATILITY_WINDOW,
+    MOMENTUM_WINDOW,
     DISCLAIMER,
 )
 
@@ -90,7 +95,11 @@ def _render_explainability(ticker: str, start_date, end_date, horizon: int) -> N
         model_name = st.selectbox(
             "Model",
             options=list(ML_MODEL_MAP.keys()),
-            index=list(ML_MODEL_MAP.keys()).index("XGBoost") if "XGBoost" in ML_MODEL_MAP else 0,
+            index=(
+                list(ML_MODEL_MAP.keys()).index(DEFAULT_ML_MODEL)
+                if DEFAULT_ML_MODEL in ML_MODEL_MAP
+                else 0
+            ),
         )
     with c2:
         method = st.selectbox("Method", options=["auto", *EXPLAIN_METHODS], index=0)
@@ -342,6 +351,7 @@ def _render_backtest(ticker: str, start_date, end_date, horizon: int) -> None:
             stop_loss=stop_loss,
         )
         result = run_backtest(prices, signals, config)
+        benchmark_result = run_buy_and_hold(prices, config)
 
     st.subheader("Backtest Summary")
     summary = result.to_dict()
@@ -357,11 +367,24 @@ def _render_backtest(ticker: str, start_date, end_date, horizon: int) -> None:
     m7.metric("VaR (95%)", f"{summary['var_pct']:.2f}%")
     m8.metric("Initial Capital", f"{summary['initial_capital']:,.2f}")
 
+    benchmark_col, excess_col = st.columns(2)
+    benchmark_col.metric(
+        "Cost-adjusted Buy & Hold Return",
+        f"{benchmark_result.total_return * 100:+.2f}%",
+    )
+    excess_return = result.total_return - benchmark_result.total_return
+    excess_col.metric(
+        "Strategy minus Buy & Hold",
+        f"{excess_return * 100:+.2f} percentage points",
+    )
+
     st.caption(
         "Signals are produced per forecast origin over the selected horizon; the engine "
         "executes each signal at the next observed close, never at the close that created "
         "it. New positions are not opened on the final price observation because no later "
-        "close is available to measure them; open positions are liquidated at the final close."
+        "close is available to measure them; open positions are liquidated at the final close. "
+        "Short positions are idealized: borrow fees, locate requirements, margin calls, "
+        "and liquidity constraints are not modeled."
     )
 
     st.subheader("Equity Curve")
@@ -372,6 +395,13 @@ def _render_backtest(ticker: str, start_date, end_date, horizon: int) -> None:
         mode="lines",
         name="Equity",
         line=dict(color="steelblue"),
+    ))
+    fig_eq.add_trace(go.Scatter(
+        x=benchmark_result.equity_curve.index,
+        y=benchmark_result.equity_curve.values,
+        mode="lines",
+        name="Cost-adjusted Buy & Hold",
+        line=dict(color="darkorange", dash="dash"),
     ))
     fig_eq.add_hline(y=config.initial_capital, line_dash="dash", line_color="gray")
     fig_eq.update_layout(
@@ -406,6 +436,7 @@ def _render_backtest(ticker: str, start_date, end_date, horizon: int) -> None:
 
     record = st.checkbox("Record this run to the experiment registry", value=True)
     if record:
+        snapshot = save_data_snapshot(df)
         model_parameters = (
             model.get_params(deep=True)
             if callable(getattr(model, "get_params", None))
@@ -425,6 +456,8 @@ def _render_backtest(ticker: str, start_date, end_date, horizon: int) -> None:
             "sharpe": summary["sharpe"],
             "max_drawdown_pct": summary["max_drawdown_pct"],
             "trades": summary["trades"],
+            "buy_hold_return_pct": round(benchmark_result.total_return * 100, 4),
+            "excess_vs_buy_hold_pct_points": round(excess_return * 100, 4),
             "run_metadata": {
                 "data": {
                     "provider": "Yahoo Finance",
@@ -439,10 +472,14 @@ def _render_backtest(ticker: str, start_date, end_date, horizon: int) -> None:
                     "evaluation_start": X_test.index.min().isoformat(),
                     "evaluation_end": X_test.index.max().isoformat(),
                     "evaluation_rows": len(X_test),
+                    "snapshot_stage": "cleaned_and_feature_engineered",
+                    "snapshot": snapshot,
                 },
                 "settings": {
                     "test_size": 0.2,
                     "gap": horizon,
+                    "fill_convention": "next_observed_close",
+                    "benchmark": "long_only_buy_and_hold",
                     "signal_threshold": signal_threshold,
                     "stride": horizon if stride_mode else 1,
                     "initial_capital": initial_capital,
@@ -450,6 +487,10 @@ def _render_backtest(ticker: str, start_date, end_date, horizon: int) -> None:
                     "transaction_cost_bps": transaction_cost_bps,
                     "slippage_bps": slippage_bps,
                     "stop_loss": stop_loss,
+                    "missing_value_method": "ffill",
+                    "moving_average_windows": list(MA_WINDOWS),
+                    "volatility_window": VOLATILITY_WINDOW,
+                    "momentum_window": MOMENTUM_WINDOW,
                     "model_parameters": model_parameters,
                 },
             },
@@ -465,7 +506,7 @@ def _render_experiments() -> None:
 
     df = load_experiments()
     if df.empty:
-        st.info("No experiments recorded yet. Run a backtest, tuning, or explainability job and record it.")
+        st.info("No experiments recorded yet. Run and record a backtest.")
         return
 
     tickers = sorted([t for t in df["ticker"].dropna().unique()]) if "ticker" in df.columns else []
@@ -502,7 +543,8 @@ def _render_experiments() -> None:
             st.plotly_chart(fig, use_container_width=True)
 
     st.markdown("---")
-    if st.button("Clear experiment registry", type="secondary"):
+    st.caption("Clearing also removes dataset snapshots attached to these registry records.")
+    if st.button("Clear experiment registry and snapshots", type="secondary"):
         removed = clear_experiments()
-        st.success(f"Cleared {removed} record(s).")
+        st.success(f"Cleared {removed} record(s) and their data snapshots.")
         st.rerun()
