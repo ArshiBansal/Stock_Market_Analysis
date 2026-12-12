@@ -50,11 +50,11 @@ def test_backtest_all_flat_no_trades():
 @pytest.mark.parametrize(
     ("prices", "signals", "expected_value"),
     [
-        ([100, 110], [1, 0], 11_000),
-        ([100, 90], [-1, 0], 11_000),
+        ([100, 110, 120], [1, 0, 0], 10_909.090909),
+        ([100, 90, 80], [-1, 0, 0], 11_111.111111),
     ],
 )
-def test_backtest_closes_long_and_short_positions_with_correct_equity(
+def test_backtest_executes_signals_at_the_next_observation_close(
     prices, signals, expected_value
 ):
     result = run_backtest(
@@ -68,10 +68,41 @@ def test_backtest_closes_long_and_short_positions_with_correct_equity(
     assert result.trades == 1
 
 
+def test_backtest_does_not_trade_on_the_signal_close():
+    result = run_backtest(
+        pd.Series([100, 110, 120]),
+        np.array([1, 0, 0]),
+        BacktestConfig(transaction_cost_bps=0, slippage_bps=0),
+    )
+
+    assert result.equity_curve.iloc[0] == pytest.approx(10_000)
+    assert result.equity_curve.iloc[1] == pytest.approx(10_000)
+    assert result.final_value == pytest.approx(10_909.090909)
+
+
+@pytest.mark.parametrize(
+    ("prices", "signals"),
+    [
+        ([100, 110], [1, 0]),
+        ([100, 110], [0, 1]),
+        ([100, 110, 120], [0, 1, 1]),
+    ],
+)
+def test_backtest_ignores_signals_without_a_following_price(prices, signals):
+    result = run_backtest(
+        pd.Series(prices),
+        np.array(signals),
+        BacktestConfig(transaction_cost_bps=0, slippage_bps=0),
+    )
+
+    assert result.trades == 0
+    assert result.final_value == pytest.approx(10_000)
+
+
 def test_backtest_closing_position_accounts_for_both_sides_costs():
     result = run_backtest(
-        pd.Series([100, 100]),
-        np.array([1, 0]),
+        pd.Series([100, 100, 100]),
+        np.array([1, 0, 0]),
         BacktestConfig(transaction_cost_bps=10, slippage_bps=0),
     )
 

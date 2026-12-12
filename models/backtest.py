@@ -58,7 +58,9 @@ def run_backtest(
     """
     Backtest a directional signal series on price data.
 
-    signals: array aligned with prices; >0 = long, <0 = short, 0 = flat.
+    Signals are observed at each close and executed at the next observed close.
+    The final signal is therefore never executed. New positions are not opened
+    on the final observation because no later price is available to measure them.
     position_size: fraction of capital deployed per trade.
     """
     if config is None:
@@ -102,7 +104,7 @@ def run_backtest(
 
     for i in range(n):
         price = float(prices.iloc[i])
-        signal = float(np.sign(signals[i]))
+        signal = float(np.sign(signals[i - 1])) if i > 0 else 0.0
 
         stop_hit = False
         if position != 0 and config.stop_loss is not None:
@@ -112,7 +114,13 @@ def run_backtest(
         if position != 0 and (signal != np.sign(position) or stop_hit):
             close_position(price)
 
-        if position == 0 and signal != 0 and not stop_hit and config.position_size > 0:
+        if (
+            position == 0
+            and signal != 0
+            and not stop_hit
+            and config.position_size > 0
+            and i < n - 1
+        ):
             trade_capital = (cash + position * price) * config.position_size
             position = signal * trade_capital / price
             entry_fee = trade_capital * cost_rate

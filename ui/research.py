@@ -359,8 +359,9 @@ def _render_backtest(ticker: str, start_date, end_date, horizon: int) -> None:
 
     st.caption(
         "Signals are produced per forecast origin over the selected horizon; the engine "
-        "trades them as a daily series. Non-overlapping mode holds each selected forecast "
-        "signal for the full horizon."
+        "executes each signal at the next observed close, never at the close that created "
+        "it. New positions are not opened on the final price observation because no later "
+        "close is available to measure them; open positions are liquidated at the final close."
     )
 
     st.subheader("Equity Curve")
