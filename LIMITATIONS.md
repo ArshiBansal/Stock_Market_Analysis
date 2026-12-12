@@ -60,7 +60,7 @@ The dashboard requests daily OHLCV history. Although the fetch helper accepts in
 
 Quote freshness is an estimate based on whether the most recent returned observation is more than 24 hours old. This simple clock-based threshold is not an exchange calendar: weekends, holidays, regional market hours, and delayed feeds can affect what “stale” means in practice.
 
-The Overview and AI Forecast views retrieve the latest quote independently of the selected historical date range. If you choose a past end date, the displayed “last observed price” can be newer than the observations used to train the model. Check the quote timestamp and date range before comparing them.
+The Overview and AI Forecast views retrieve the latest quote independently of the selected historical date range. If you choose a past end date, the displayed current quote can be newer than the observations used to train the model. In AI Forecast, the historical anchor close and timestamp are shown separately; the estimated return is applied only to that matching historical close, not the current quote.
 
 ### Cleaning cannot recover missing history
 
@@ -92,7 +92,7 @@ The AI Forecast screen calibrates split-conformal prediction intervals on an ear
 
 ### Backtest and signal caveats
 
-The Research hub exposes the backtest engine with transaction costs, slippage, position sizing, and an optional stop-loss. By default, predictions produced per forecast origin over the selected horizon are traded as a consecutive daily signal series, so forecast windows overlap. The non-overlapping **stride** mode (stride = horizon) instead holds each selected signal for the full horizon before acting on the next one. This remains a historical simulation, not live paper trading or a profitability guarantee.
+The Research hub exposes the backtest engine with transaction costs, slippage, position sizing, and an optional stop-loss. A signal calculated from a close is executed at the next observed close; same-close execution is not modeled. The final signal and any entry for which no later price observation remains are ignored. Existing positions are liquidated at the final available close. Stop-loss checks also use closes and cannot model intraday threshold crossings. This remains a historical simulation, not live paper trading or a profitability guarantee.
 
 ### Scenario Lab is descriptive, not predictive
 
@@ -100,7 +100,7 @@ Monte Carlo paths resample the historical return distribution (or a GBM fit); th
 
 ### Model persistence
 
-Trained classical ML models may be serialized to `artifacts/models/` via joblib and reused across sessions. Persistence is a convenience cache: it does not provide model versioning, lineage, drift monitoring, or production governance. A stored model reflects the data and hyperparameters at the time it was trained; retrain when the observation window or settings change.
+Trained classical ML models may be serialized to `artifacts/models/` via joblib and reused across sessions. Artifacts record a fingerprint of training inputs, model settings, and runtime versions; a mismatch, corrupt artifact, or legacy format is treated as a cache miss and retrained. This cache does not provide drift monitoring, production governance, or a retained market-data snapshot.
 
 ### Session-state caching
 
@@ -137,13 +137,13 @@ Directional accuracy ignores zero actual returns. The dashboard does not calcula
 
 The sidebar offers **1-, 3-, and 5-trading-day** horizons. For each choice, the model estimates the cumulative close-to-close return from the forecast origin to that horizon. It does not recursively generate a sequence of daily predictions. A direct horizon estimate is not a validated trading strategy or a guarantee of future performance.
 
-The implied price is illustrative arithmetic:
+The historical implied price is illustrative arithmetic:
 
 ```text
-latest quote × (1 + predicted horizon return)
+historical forecast anchor close × (1 + predicted horizon return)
 ```
 
-It is not a target price, probability range, confidence interval, or guaranteed future quote.
+The anchor is the close matching the latest feature row used for the forecast; it may differ from the separately displayed current quote. The historical-origin return must not be interpreted as a return from today's quote. This value is not a target price, probability range, confidence interval, or guaranteed future quote.
 
 ### Model selection in the forecast tab has a different scope
 

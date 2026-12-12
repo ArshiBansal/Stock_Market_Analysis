@@ -291,13 +291,13 @@ Stock_Market_Analysis/
 
 <h2 align="center" id="tests">✓ Check the experiments</h2>
 
-The tests cover data cleaning and quality summaries, feature generation and target shifting, and evaluation metrics.
+The tests cover data cleaning and quality summaries, feature generation and target shifting, evaluation metrics, next-observation backtest execution, historical forecast anchoring, and model-cache invalidation.
 
 ```powershell
 python -m pytest -q
 ```
 
-`tests/test_data.py` also contains live Yahoo Finance checks; those tests may fail when the network, upstream service, or ticker response is unavailable.
+`tests/test_data.py` replaces Yahoo Finance calls with deterministic fixtures, so the suite does not require market-data network access. Core CI runs on Python 3.10 and 3.11 without installing optional model integrations.
 
 <h2 align="center" id="data-models-and-limitations">⚑ The researcher's field notes</h2>
 
@@ -306,16 +306,16 @@ Every investigation has boundaries. Keep these notes nearby as you read the char
 - **Data source:** market history and quotes are fetched through `yfinance` from Yahoo Finance. Availability, coverage, timestamps, and delays are outside this project's control.
 - **Ticker coverage:** the configured universe includes selected listings in the United States, United Kingdom, Europe, and Australia. It is not a complete exchange listing.
 - **History and interval:** the dashboard requests daily OHLCV history. The data-fetching helper accepts other intervals, but intraday analysis is not the workflow displayed by the current UI.
-- **Forecast target:** engineered targets use the cumulative close-to-close return for the selected 1-, 3-, or 5-trading-day horizon. This is an experiment, not a price guarantee.
+- **Forecast target:** engineered targets use the cumulative close-to-close return for the selected 1-, 3-, or 5-trading-day horizon. The forecast's implied value is anchored to the historical close matching its latest feature row; the separately displayed current quote is context only.
 - **Validation:** comparison screens use an ordered train/test split; optional walk-forward validation is available for selected classical ML models. Neither guarantees future performance.
 - **Model choice:** XGBoost and LightGBM are listed in the requirements, but the ML module treats them as optional imports; availability depends on successful installation. Prophet is likewise optional.
 - **Forecast horizon:** choosing 3 or 5 days does not currently roll a one-step model forward for a corresponding multi-step forecast.
 - **Prediction intervals:** AI Forecast calibrates split-conformal intervals on an earlier holdout split and reports coverage on a separate later split; coverage is approximate and can degrade under regime change.
 - **Explainability:** permutation importance is always available; SHAP is optional (`pip install shap`) and is an approximation on scaled pipelines.
-- **Backtesting:** the Research hub exposes the backtest engine with transaction costs, slippage, and an optional stop-loss. Non-overlapping mode holds each selected forecast signal for the full horizon; default mode still trades daily overlapping horizon forecasts. It is a historical simulation, not live paper trading or a profitability guarantee.
+- **Backtesting:** the Research hub exposes the backtest engine with transaction costs, slippage, and an optional stop-loss. A close-derived signal executes at the next observed close; the final signal and entries without a later price observation are ignored, and remaining positions are liquidated at the last available close. This close-only convention cannot represent intraday fills. It is a historical simulation, not live paper trading or a profitability guarantee.
 - **Scenario Lab:** Monte Carlo, first-passage, regime, and shock tools are descriptive models of the historical return distribution, not predictions of the future.
 - **News sentiment:** sentiment helpers referenced in older docs are no longer part of the app; forecasts are based purely on market data.
-- **Persistence:** trained classical ML models are saved to `artifacts/models/` and reused across sessions; persistence does not imply versioning, lineage, or production model governance.
+- **Persistence:** trained classical ML models are cached in `artifacts/models/` with a fingerprint of training data, estimator settings, and runtime versions. Incompatible, stale, and legacy artifacts are ignored and retrained; this cache does not provide production model governance.
 - **Experiment registry:** runs are logged to `artifacts/experiments/experiments.jsonl`; the registry is append-only with no rotation in v1.
 - **Portfolio:** the Portfolio view uses equal-weight aggregation and yfinance fundamentals; it is not a portfolio-optimization or risk-management system.
 - **No investment guidance:** forecasts may be inaccurate, stale, or misleading. Do your own research and consult a qualified professional where appropriate.

@@ -114,13 +114,13 @@ The app also plots predicted and actual returns and, where available, model trai
 
 ## 07 · From score to displayed forecast
 
-The AI Forecast screen fits the selected baseline or classical ML model on the training partition. It divides the later chronological holdout into an earlier calibration partition and a separate evaluation partition, with a horizon-sized gap between them. The point metrics and interval coverage are reported on the evaluation partition; the prediction interval width is calibrated only on the calibration partition. The screen then estimates the selected horizon's cumulative return from the latest feature row. It displays the latest quote as context and calculates an illustrative implied price as:
+The AI Forecast screen fits the selected baseline or classical ML model on the training partition. It divides the later chronological holdout into an earlier calibration partition and a separate evaluation partition, with a horizon-sized gap between them. The point metrics and interval coverage are reported on the evaluation partition; the prediction interval width is calibrated only on the calibration partition. The screen then estimates the selected horizon's cumulative return from the latest feature row. The displayed historical forecast anchor is the close on that same row; a separately fetched current quote is shown only as context. The illustrative implied price is:
 
 ```text
-illustrative price = latest quote × (1 + predicted horizon return)
+illustrative price = historical forecast anchor close × (1 + predicted horizon return)
 ```
 
-This value is a model output, not a price target, confidence interval, or guaranteed future quote.
+The model's historical-origin return is not applied to today's quote. The implied value is a model output, not a price target, confidence interval, or guaranteed future quote.
 
 ### An important interface limitation
 
@@ -130,7 +130,7 @@ Selecting LSTM or GRU in the shared model control does not train a neural networ
 
 ### Model persistence
 
-The AI Forecast screen can persist fitted classical ML models to `artifacts/models/` using joblib (`models.persistence`). On a subsequent forecast run for the same ticker and model, the persisted artifact is loaded instead of retraining. Persistence is a convenience cache: it does not provide model versioning, lineage, or production governance, and a retrain is triggered when the artifact is absent.
+The AI Forecast screen can persist fitted classical ML models to `artifacts/models/` using joblib (`models.persistence`). Each artifact records a fingerprint of the training features and targets, estimator parameters, selected horizon and date window, and Python / NumPy / scikit-learn / joblib versions. Reuse occurs only when this metadata matches the current run; stale, incompatible, corrupt, and legacy artifacts are ignored and retrained. This is a cache, not production model governance, and reproducing training still requires the source market-data snapshot.
 
 ### Session-state caching
 
@@ -138,7 +138,7 @@ To avoid re-fetching and re-engineering data when the user switches tabs, `data.
 
 ## 07b · Backtesting engine
 
-The backtest engine (`models.backtest`) simulates executing a directional signal series on historical prices. In non-overlapping mode, the selected forecast signal is held for the selected horizon before the next forecast is acted on. The default mode instead trades daily signals from overlapping horizon forecasts. It supports:
+The backtest engine (`models.backtest`) simulates executing a directional signal series on historical prices. A signal based on observation *t* is executed at the close of the next available observation (*t + 1*), the nearest executable point represented by the close-only input series. This prevents a strategy from acting at the same close used to calculate its features. Signals with no following price are ignored; new positions are not opened on the final observation because no later price exists to measure their performance. Existing positions are liquidated at the final available close. Stop-loss checks also use observed closes, so intraday threshold crossings and fill prices are not modeled. It supports:
 
 - **Position sizing:** a configurable fraction of capital is deployed per trade.
 - **Transaction costs and slippage:** basis-point costs are applied on each trade side.
@@ -174,7 +174,7 @@ Run the app from an installed project environment:
 python -m streamlit run app.py
 ```
 
-For a reproducible comparison, record the ticker, date range, data retrieval time, preprocessing choice, model, sequence settings where applicable, test fraction, and metric results. The project pins a random seed in configuration for supported model components, but package versions are expressed as minimums and no dependency lockfile is provided.
+For a reproducible comparison, record the ticker, date range, data retrieval time, preprocessing choice, model, sequence settings where applicable, test fraction, and metric results. The project pins a random seed in configuration for supported model components, but package versions are expressed as minimums and no dependency lockfile is provided. Core tests run on Python 3.10 and 3.11; optional model integrations are not installed or required by that test job.
 
 ## Boundaries worth keeping in view
 
