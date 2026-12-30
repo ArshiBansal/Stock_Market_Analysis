@@ -338,10 +338,6 @@ Every investigation has boundaries. Keep these notes nearby as you read the char
 
 </div>
 
-<h2 align="center" id="news-and-sentiment-modules">◌ News and sentiment</h2>
-
-News retrieval and sentiment analysis are **not part of the current dashboard**. The News & Sentiment tab and its controls have been removed from the app; forecasts are based purely on market data.
-
 <h2 align="center" id="license">▣ License</h2>
 
 Distributed under the [MIT License](LICENSE).
